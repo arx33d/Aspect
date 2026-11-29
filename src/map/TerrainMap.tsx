@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { sharedDemSource } from './demTileSampler';
 import { buildAspectMapStyle } from './mapStyle';
 import {
@@ -20,6 +21,7 @@ import { formatElevation, formatTemp, formatWindValue, windUnitLabel } from '../
 let protocolRegistered = false;
 function ensureContourProtocol() {
   if (!protocolRegistered) {
+    maplibregl.setWorkerUrl(maplibreWorkerUrl);
     sharedDemSource.setupMaplibre(maplibregl);
     protocolRegistered = true;
   }
