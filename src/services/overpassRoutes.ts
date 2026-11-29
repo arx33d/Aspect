@@ -14,13 +14,7 @@ const GLOBAL_OVERPASS_ENDPOINTS = [
   'https://lz4.overpass-api.de/api/interpreter',
 ];
 
-const ALPINE_OVERPASS_ENDPOINT = 'https://overpass.osm.ch/api/interpreter';
-
-function isAlpineRegion(lat: number, lon: number): boolean {
-  return lat >= 45.3 && lat <= 48.0 && lon >= 5.5 && lon <= 10.8;
-}
-
-const ENDPOINT_TIMEOUT_MS = 9000;
+const ENDPOINT_TIMEOUT_MS = 12000;
 const MIRROR_COOLDOWN_MS = 60000;
 
 const mirrorCooldowns = new Map<string, number>();
@@ -55,14 +49,11 @@ interface OverpassResponse {
 
 async function queryOverpass(
   query: string,
-  signal?: AbortSignal,
-  preferAlpineMirror = false
+  signal?: AbortSignal
 ): Promise<OverpassResponse> {
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-  const endpoints = preferAlpineMirror
-    ? [ALPINE_OVERPASS_ENDPOINT, ...GLOBAL_OVERPASS_ENDPOINTS]
-    : GLOBAL_OVERPASS_ENDPOINTS;
+  const endpoints = GLOBAL_OVERPASS_ENDPOINTS;
 
   const now = Date.now();
   const healthyMirrors = endpoints.filter(
@@ -149,7 +140,7 @@ export async function snapToNearestPeak(
   const query = `[out:json][timeout:6];node["natural"~"peak|volcano"]["name"](around:5000,${lat.toFixed(5)},${lon.toFixed(5)});out body 12;`;
 
   try {
-    const data = await queryOverpass(query, signal, isAlpineRegion(lat, lon));
+    const data = await queryOverpass(query, signal);
     const nodes = (data.elements ?? []).filter(
       (e) =>
         e.type === 'node' &&
@@ -311,11 +302,7 @@ export async function fetchHikingRoutesNearPeak(
 
   let elements: OverpassElement[] = [];
   try {
-    const data = await queryOverpass(
-      query,
-      signal,
-      isAlpineRegion(summitLat, summitLon)
-    );
+    const data = await queryOverpass(query, signal);
     elements = data.elements ?? [];
   } catch (err) {
     if (signal?.aborted) throw err;
