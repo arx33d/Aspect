@@ -86,7 +86,7 @@ export function SearchPill({
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const skipNextSearchRef = useRef(false);
+  const lastSelectedQueryRef = useRef<string>('');
 
   const popoverGesture = useSheetGesture({
     axis: 'y',
@@ -134,13 +134,8 @@ export function SearchPill({
   }, []);
 
   useEffect(() => {
-    if (skipNextSearchRef.current) {
-      skipNextSearchRef.current = false;
-      return;
-    }
-
     const trimmed = query.trim();
-    if (!trimmed) {
+    if (!trimmed || trimmed === lastSelectedQueryRef.current) {
       setResults([]);
       setIsLoading(false);
       setErrorMsg(null);
@@ -171,11 +166,11 @@ export function SearchPill({
   }, [query]);
 
   const handleChoose = (item: SearchResult) => {
-    skipNextSearchRef.current = true;
+    lastSelectedQueryRef.current = item.name.trim();
     onSelectLocation(item);
-    setQuery(item.name);
-    setResults([]);
     setIsOpen(false);
+    setResults([]);
+    setQuery(item.name);
     inputRef.current?.blur();
   };
 
@@ -336,11 +331,14 @@ export function SearchPill({
               type="text"
               value={query}
               onChange={(e) => {
+                lastSelectedQueryRef.current = '';
                 setQuery(e.target.value);
                 if (!isOpen) setIsOpen(true);
               }}
               onFocus={() => {
-                if (results.length > 0) setIsOpen(true);
+                if (results.length > 0 && query.trim() !== lastSelectedQueryRef.current) {
+                  setIsOpen(true);
+                }
               }}
               onKeyDown={handleKeyDown}
               placeholder={`Search peak, pass, or coords (${activeLocationName})`}

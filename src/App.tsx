@@ -354,7 +354,14 @@ export function App() {
           });
 
         const [routesOutcome, waypointsOutcome] = await Promise.allSettled([
-          fetchHikingRoutesNearPeak(lat, lon, controller.signal),
+          fetchHikingRoutesNearPeak(
+            lat,
+            lon,
+            controller.signal,
+            name,
+            terrain.elevationM,
+            async (rLat, rLon) => (await sampleTerrainAt(rLat, rLon)).terrain.elevationM
+          ),
           fetchMountainWaypoints(
             lat,
             lon,

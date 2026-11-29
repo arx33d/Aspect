@@ -321,6 +321,19 @@ export function buildAspectMapStyle(isMobileGpu = false): StyleSpecification {
         },
       },
       {
+        id: 'active-route-hit-layer',
+        type: 'line',
+        source: 'active-route',
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-width': 28,
+          'line-opacity': 0,
+        },
+      },
+      {
         id: 'route-endpoints-circle',
         type: 'circle',
         source: 'route-endpoints',

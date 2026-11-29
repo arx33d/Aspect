@@ -541,17 +541,55 @@ function isOverlappingGeometry(a: HikingRoute, b: HikingRoute): boolean {
   );
 }
 
+function isSightseeingOrValleyLoop(route: HikingRoute, summitName?: string): boolean {
+  const tags = route.osmTags;
+  if (
+    tags?.route === 'fitness_trail' ||
+    tags?.information === 'board' ||
+    tags?.tourism === 'viewpoint'
+  ) {
+    return true;
+  }
+  const nameLower = route.name.toLowerCase();
+  const matchesPeak =
+    Boolean(summitName) && nameLower.includes(summitName!.toLowerCase());
+  if (matchesPeak) return false;
+  return /\b(fitness|nature trail|discovery|sentier d'interprétation|sentier botanique|observation|panoramique|promenade|balade)\b/i.test(
+    route.name
+  );
+}
+
+function closestCoordToSummit(
+  coords: readonly [number, number][],
+  summitLon: number,
+  summitLat: number
+): [number, number] | null {
+  let best: [number, number] | null = null;
+  let bestDist = Infinity;
+  for (const pt of coords) {
+    const d = haversineKm(pt, [summitLon, summitLat]);
+    if (d < bestDist) {
+      bestDist = d;
+      best = pt;
+    }
+  }
+  return best;
+}
+
 /**
  * Strict Real-Data Route Engine:
  * 1. Broadened 8.5 km OSM Overpass query + Waymarked Trails (hiking & slopes) in parallel
  * 2. Multi-segment way chaining & client-side Dijkstra trailhead -> summit stitching
- * 3. Deduplication & summit-proximity ranking
+ * 3. Hard-filters valley/observation loops & ranks true summit routes first
  * 4. Zero synthetic/DEM fallbacks — returns [] if no real trails exist
  */
 export async function fetchHikingRoutesNearPeak(
   summitLat: number,
   summitLon: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  summitName?: string,
+  summitElevationM?: number,
+  sampleElevFn?: (lat: number, lon: number) => Promise<number>
 ): Promise<HikingRoute[]> {
   const cacheKey = `${summitLat.toFixed(3)},${summitLon.toFixed(3)}`;
   const cached = routeCache.get(cacheKey);
@@ -644,18 +682,75 @@ export async function fetchHikingRoutesNearPeak(
 
   candidateRoutes.push(...waymarkedRoutes);
 
-  // Rank by summit proximity (closest pass to summit first)
-  candidateRoutes.sort((a, b) => {
-    const distA = minDistanceToSummitKm(a.coordinates, summitLon, summitLat);
-    const distB = minDistanceToSummitKm(b.coordinates, summitLon, summitLat);
-    return distA - distB;
+  // Filter out sightseeing/observation loops, distant valley circuits, and low-elevation walks
+  const normSummitName = summitName?.trim().toLowerCase();
+  const filteredPreElev = candidateRoutes.filter((route) => {
+    if (isSightseeingOrValleyLoop(route, summitName)) return false;
+
+    const minDistKm = minDistanceToSummitKm(route.coordinates, summitLon, summitLat);
+    const nameMentionsPeak =
+      Boolean(normSummitName) &&
+      normSummitName!.length >= 3 &&
+      route.name.toLowerCase().includes(normSummitName!);
+
+    // Hard-filter: > 600m from summit (unless route name explicitly contains peak name)
+    if (minDistKm > 0.6 && !nameMentionsPeak) return false;
+
+    // Deprioritize/exclude long multi-day valley circuits (> 35 km) unless crossing summit
+    if (route.distanceKm > 35 && minDistKm > 0.6) return false;
+
+    return true;
+  });
+
+  // Evaluate max elevation reached on each candidate route via DEM
+  const scoredRoutes = await Promise.all(
+    filteredPreElev.map(async (route) => {
+      const minDistKm = minDistanceToSummitKm(route.coordinates, summitLon, summitLat);
+      let maxElevM = 0;
+
+      if (sampleElevFn && route.coordinates.length > 0) {
+        const closest = closestCoordToSummit(route.coordinates, summitLon, summitLat);
+        const start = route.coordinates[0];
+        const mid = route.coordinates[Math.floor(route.coordinates.length / 2)];
+        const end = route.coordinates[route.coordinates.length - 1];
+        const pts = [closest, start, mid, end].filter(
+          (p): p is [number, number] => p !== null
+        );
+        const elevs = await Promise.all(
+          pts.map((p) => sampleElevFn(p[1], p[0]).catch(() => 0))
+        );
+        maxElevM = Math.max(0, ...elevs);
+      }
+
+      return { route, minDistKm, maxElevM };
+    })
+  );
+
+  // Hard-filter out routes whose highest point is > 400m below summitElevationM
+  const summitQualified = scoredRoutes.filter((item) => {
+    if (
+      summitElevationM &&
+      summitElevationM > 0 &&
+      item.maxElevM > 0 &&
+      item.maxElevM < summitElevationM - 400
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  // Strict sort: (1) closest min distance to summit, (2) highest max elevation reached
+  summitQualified.sort((a, b) => {
+    const distDiff = a.minDistKm - b.minDistKm;
+    if (Math.abs(distDiff) > 0.05) return distDiff;
+    return b.maxElevM - a.maxElevM;
   });
 
   // Deduplicate by normalized name and overlapping geometry
   const finalRoutes: HikingRoute[] = [];
   const seenNames = new Set<string>();
 
-  for (const route of candidateRoutes) {
+  for (const { route } of summitQualified) {
     const normName = route.name.toLowerCase().trim();
     if (seenNames.has(normName)) continue;
     if (finalRoutes.some((existing) => isOverlappingGeometry(existing, route))) continue;

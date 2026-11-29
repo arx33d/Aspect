@@ -217,6 +217,8 @@ export function TerrainMap({
       return false;
     };
 
+    let routeClickHandled = false;
+
     const snapClickToProfilePoint = (
       lng: number,
       lat: number
@@ -295,7 +297,7 @@ export function TerrainMap({
 
       hoverPopup.remove();
 
-      const routeLayers = ['active-route-line', 'active-route-casing'].filter((id) =>
+      const routeLayers = ['active-route-hit-layer', 'active-route-line', 'active-route-casing'].filter((id) =>
         Boolean(map.getLayer(id))
       );
       const routeHits =
@@ -309,7 +311,34 @@ export function TerrainMap({
       map.getCanvas().style.cursor = nearRoute ? 'pointer' : 'pointer';
     });
 
+    map.on('mouseenter', 'active-route-hit-layer', () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', 'active-route-hit-layer', () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+
+    map.on('click', 'active-route-hit-layer', (e: maplibregl.MapLayerMouseEvent) => {
+      routeClickHandled = true;
+      window.setTimeout(() => {
+        routeClickHandled = false;
+      }, 0);
+      e.preventDefault();
+      e.originalEvent?.stopPropagation();
+
+      const snapped = snapClickToProfilePoint(e.lngLat.lng, e.lngLat.lat);
+      if (snapped) {
+        onScrubRoutePointRef.current?.(snapped);
+        map.easeTo({
+          center: [snapped.lon, snapped.lat],
+          duration: 380,
+          essential: true,
+        });
+      }
+    });
+
     map.on('click', (e: maplibregl.MapMouseEvent) => {
+      if (routeClickHandled || e.defaultPrevented) return;
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
         [e.point.x - 14, e.point.y - 14],
         [e.point.x + 14, e.point.y + 14],
