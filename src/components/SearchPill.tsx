@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { useSheetGesture } from '../hooks/useSheetGesture';
 import { searchLocations } from '../core/geocoding';
-import { SearchResult, UnitPrefs } from '../core/types';
+import type { SearchResult, TerrainOverlayMode, UnitPrefs } from '../core/types';
 import { formatCoord } from '../core/units';
 import { SegmentedControl } from './SegmentedControl';
 
 interface SearchPillProps {
   activeLocationName: string;
   units: UnitPrefs;
+  terrainMode: TerrainOverlayMode;
   isGlobeView: boolean;
   isMobile: boolean;
   hideSearchOnMobile: boolean;
@@ -19,6 +20,7 @@ interface SearchPillProps {
   onToggleTempUnit: () => void;
   onToggleElevUnit: () => void;
   onToggleWindUnit: () => void;
+  onChangeTerrainMode: (mode: TerrainOverlayMode) => void;
   onGlobalView: () => void;
   onOpenAuth: () => void;
 }
@@ -59,6 +61,7 @@ function SegmentedSwitch({
 export function SearchPill({
   activeLocationName,
   units,
+  terrainMode,
   isGlobeView,
   isMobile,
   hideSearchOnMobile,
@@ -69,6 +72,7 @@ export function SearchPill({
   onToggleTempUnit,
   onToggleElevUnit,
   onToggleWindUnit,
+  onChangeTerrainMode,
   onGlobalView,
   onOpenAuth,
 }: SearchPillProps) {
@@ -639,6 +643,27 @@ export function SearchPill({
                   <span>Global View</span>
                 </button>
               </div>
+
+              <div style={{ height: 1, background: 'var(--border-divider)' }} />
+
+              <div>
+                <div className="hud-label" style={{ marginBottom: 8 }}>
+                  Terrain Overlay
+                </div>
+                <SegmentedControl<TerrainOverlayMode>
+                  options={[
+                    { value: 'standard', label: 'Standard' },
+                    { value: 'slope', label: 'Slope' },
+                    { value: 'aspect', label: 'Aspect' },
+                  ]}
+                  value={terrainMode}
+                  onChange={onChangeTerrainMode}
+                  ariaLabel="Terrain overlay mode"
+                  height={30}
+                  fontSize={11}
+                  testId="terrain-mode-control"
+                />
+              </div>
             </>
           ) : (
             <>
@@ -665,6 +690,21 @@ export function SearchPill({
                 onToggle={onToggleWindUnit}
                 ariaLabel="Toggle wind speed unit"
                 width={86}
+              />
+              <div style={{ width: 1, height: 22, background: 'var(--border-divider)' }} />
+              <SegmentedControl<TerrainOverlayMode>
+                options={[
+                  { value: 'standard', label: 'Standard' },
+                  { value: 'slope', label: 'Slope' },
+                  { value: 'aspect', label: 'Aspect' },
+                ]}
+                value={terrainMode}
+                onChange={onChangeTerrainMode}
+                ariaLabel="Terrain overlay mode"
+                width={174}
+                height={30}
+                fontSize={11}
+                testId="terrain-mode-control"
               />
               <div style={{ width: 1, height: 22, background: 'var(--border-divider)' }} />
               <button

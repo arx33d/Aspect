@@ -165,7 +165,7 @@ button:not(:disabled) {
 }
 
 button:not(:disabled):active {
-  transform: scale(0.95);
+  transform: scale(0.97);
 }
 
 @media (hover: hover) {
@@ -174,7 +174,7 @@ button:not(:disabled):active {
   }
 
   button:not(:disabled):not([role='tab']):not(.maplibregl-ctrl-zoom-in):not(.maplibregl-ctrl-zoom-out):not(.maplibregl-ctrl-compass):not(.aspect-global-view-ctrl):active {
-    transform: scale(0.95);
+    transform: scale(0.97);
   }
 
   .liquid-glass:is(button):hover,

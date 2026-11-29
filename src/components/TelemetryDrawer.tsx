@@ -41,10 +41,12 @@ interface TelemetryDrawerProps {
   isCollapsed: boolean;
   isMobile: boolean;
   isFullScreen?: boolean;
+  isOfflineCached?: boolean;
   isPeakSaved?: boolean;
   savedRouteIds?: ReadonlySet<string>;
   onToggleSavePeak?: () => void;
   onToggleSaveRoute?: (route: HikingRoute) => void;
+  onShareLink?: () => Promise<boolean> | void;
   onToggleCollapse: () => void;
   onToggleFullScreen?: () => void;
   onMobileDetentChange?: (detent: 'peek' | 'half' | 'full') => void;
@@ -200,10 +202,12 @@ export function TelemetryDrawer({
   isCollapsed,
   isMobile,
   isFullScreen = false,
+  isOfflineCached = false,
   isPeakSaved = false,
   savedRouteIds,
   onToggleSavePeak,
   onToggleSaveRoute,
+  onShareLink,
   onToggleCollapse,
   onToggleFullScreen,
   onMobileDetentChange,
@@ -212,6 +216,7 @@ export function TelemetryDrawer({
   onScrubRoutePoint,
   onOpenFullForecast,
 }: TelemetryDrawerProps) {
+  const [linkCopied, setLinkCopied] = useState(false);
   const activeTerrain = activeRoutePoint?.terrain ?? sectorSample?.terrain ?? null;
   const activeTelemetry = activeRoutePoint?.telemetry ?? sectorSample?.telemetry ?? null;
 
@@ -621,14 +626,91 @@ export function TelemetryDrawer({
                   fontSize: 11,
                   color: '#8A949E',
                   marginTop: 4,
+                  display: 'flex',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 6,
                 }}
               >
-                {headerSub}
-                {isSampling ? ' · Sampling...' : ''}
+                <span>
+                  {headerSub}
+                  {isSampling ? ' · Sampling...' : ''}
+                </span>
+                {isOfflineCached && (
+                  <span
+                    data-testid="offline-cache-badge"
+                    style={{
+                      fontSize: 9,
+                      fontWeight: 700,
+                      padding: '1px 6px',
+                      borderRadius: 9999,
+                      background: 'rgba(251, 191, 36, 0.16)',
+                      border: '0.5px solid rgba(251, 191, 36, 0.45)',
+                      color: '#FBBF24',
+                    }}
+                  >
+                    Offline Cache
+                  </span>
+                )}
               </div>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {selectedMountain && onShareLink && (
+                <button
+                  type="button"
+                  data-testid="share-peak-btn"
+                  className="aspect-glass-btn"
+                  onClick={async () => {
+                    const copied = await onShareLink();
+                    if (copied !== false) {
+                      setLinkCopied(true);
+                      window.setTimeout(() => setLinkCopied(false), 1800);
+                    }
+                  }}
+                  aria-label={linkCopied ? 'Link Copied' : 'Share peak link'}
+                  title={linkCopied ? 'Link Copied' : 'Share peak & route link'}
+                  style={{
+                    height: 26,
+                    minWidth: 26,
+                    padding: linkCopied ? '0 8px' : 0,
+                    borderRadius: 9999,
+                    background: linkCopied ? 'rgba(52, 211, 153, 0.18)' : 'rgba(255, 255, 255, 0.08)',
+                    border: linkCopied
+                      ? '0.5px solid rgba(52, 211, 153, 0.5)'
+                      : '0.5px solid rgba(255, 255, 255, 0.10)',
+                    color: linkCopied ? '#34D399' : '#8E8E93',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    fontSize: 10,
+                    fontWeight: 600,
+                    flexShrink: 0,
+                  }}
+                >
+                  {linkCopied ? (
+                    <span>Link Copied</span>
+                  ) : (
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path
+                        d="M8 2.5V10.5M8 2.5L5.2 5.3M8 2.5L10.8 5.3"
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M3.5 9.5V12.5C3.5 13.0523 3.94772 13.5 4.5 13.5H11.5C12.0523 13.5 12.5 13.0523 12.5 12.5V9.5"
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  )}
+                </button>
+              )}
               {selectedMountain && onToggleSavePeak && (
                 <button
                   type="button"

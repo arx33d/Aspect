@@ -7,6 +7,8 @@ export type CardinalAspect = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW';
 
 export type MountainSector = 'SUMMIT' | 'N' | 'E' | 'S' | 'W';
 
+export type TerrainOverlayMode = 'standard' | 'slope' | 'aspect';
+
 export interface TerrainSample {
   elevationM: number;
   slopeDeg: number;

@@ -8,15 +8,25 @@ import { WeatherStationModal } from './components/WeatherStationModal';
 import { auth } from './firebase';
 import { reverseGeocodeLocation } from './core/geocoding';
 import { getSectorBearing, offsetLatLon } from './core/terrain';
-import {
+import type {
   HikingRoute,
   MountainSector,
   RouteProfilePoint,
   SearchResult,
   SectorSample,
   SelectedMountain,
+  TerrainOverlayMode,
   UnitPrefs,
 } from './core/types';
+import {
+  getCachedForecast,
+  getCachedRoutes,
+  getCachedSector,
+  setCachedForecast,
+  setCachedRoutes,
+  setCachedSector,
+} from './core/offlineCache';
+import { parseUrlState, syncUrlState } from './core/urlState';
 import { sampleTerrainAt } from './map/demTileSampler';
 import { CameraTarget, TerrainMap } from './map/TerrainMap';
 import { fetchOpenMeteoForecast, FullWeatherForecast } from './services/openMeteo';
@@ -90,6 +100,8 @@ export function App() {
 
   const [cameraTarget, setCameraTarget] = useState<CameraTarget | null>(null);
   const [units, setUnits] = useState<UnitPrefs>({ temp: 'C', elev: 'm', wind: 'kmh' });
+  const [terrainMode, setTerrainMode] = useState<TerrainOverlayMode>('standard');
+  const [isOfflineCached, setIsOfflineCached] = useState(false);
   const [isSampling, setIsSampling] = useState(false);
   const [isGlobeView, setIsGlobeView] = useState(false);
   const [isMobile, setIsMobile] = useState(() =>
@@ -130,6 +142,8 @@ export function App() {
     return () => mq.removeEventListener('change', update);
   }, []);
 
+  const initialUrlStateRef = useRef(parseUrlState());
+  const pendingUrlRouteIdRef = useRef<string | undefined>(initialUrlStateRef.current?.routeId);
   const targetSeqRef = useRef(0);
   const mountainSeqRef = useRef(0);
   const sectorSeqRef = useRef(0);
@@ -201,6 +215,8 @@ export function App() {
         };
         sectorCacheRef.current.set(sector, sample);
         setSectorSample(sample);
+        setIsOfflineCached(false);
+        setCachedSector(mountain.lat, mountain.lon, sector, sample).catch(() => {});
 
         fetchOpenMeteoForecast(target.lat, target.lon, terrain.elevationM)
           .then((data) => {
@@ -209,12 +225,28 @@ export function App() {
             sectorCacheRef.current.set(sector, synced);
             setSectorSample(synced);
             setForecast(data);
+            setCachedSector(mountain.lat, mountain.lon, sector, synced).catch(() => {});
+            setCachedForecast(target.lat, target.lon, data).catch(() => {});
           })
-          .catch(() => {
-            // Keep DEM-derived telemetry if Open-Meteo is offline
+          .catch(async () => {
+            const cachedForecast = await getCachedForecast(target.lat, target.lon);
+            if (cachedForecast && seq === sectorSeqRef.current) {
+              const synced = syncSampleWithForecast(sample, cachedForecast);
+              sectorCacheRef.current.set(sector, synced);
+              setSectorSample(synced);
+              setForecast(cachedForecast);
+              setIsOfflineCached(true);
+            }
           });
       } catch (err) {
-        console.error('Failed to sample sector DEM:', err);
+        const cachedSector = await getCachedSector(mountain.lat, mountain.lon, sector);
+        if (cachedSector && seq === sectorSeqRef.current) {
+          sectorCacheRef.current.set(sector, cachedSector);
+          setSectorSample(cachedSector);
+          setIsOfflineCached(true);
+        } else {
+          console.error('Failed to sample sector DEM:', err);
+        }
       } finally {
         if (seq === sectorSeqRef.current) {
           setIsSampling(false);
@@ -284,6 +316,8 @@ export function App() {
         sectorCacheRef.current.set('SUMMIT', summitSample);
         setSelectedMountain(mountain);
         setSectorSample(summitSample);
+        setIsOfflineCached(false);
+        setCachedSector(lat, lon, 'SUMMIT', summitSample).catch(() => {});
         prewarmSectors(mountain, seq);
 
         // Fetch live elevation-interpolated Open-Meteo data immediately so 3D pin,
@@ -297,21 +331,75 @@ export function App() {
             setSectorSample((cur) =>
               cur && cur.sector === 'SUMMIT' ? synced : cur
             );
+            setCachedSector(lat, lon, 'SUMMIT', synced).catch(() => {});
+            setCachedForecast(lat, lon, data).catch(() => {});
           })
-          .catch(() => {
-            // Keep DEM-derived fallback if offline
+          .catch(async () => {
+            const cachedForecast = await getCachedForecast(lat, lon);
+            if (cachedForecast && seq === mountainSeqRef.current) {
+              setForecast(cachedForecast);
+              const synced = syncSampleWithForecast(summitSample, cachedForecast);
+              sectorCacheRef.current.set('SUMMIT', synced);
+              setSectorSample((cur) =>
+                cur && cur.sector === 'SUMMIT' ? synced : cur
+              );
+              setIsOfflineCached(true);
+            }
           });
 
-        const fetchedRoutes = await fetchHikingRoutesNearPeak(
+        let fetchedRoutes = await fetchHikingRoutesNearPeak(
           lat,
           lon,
           controller.signal
         );
         if (seq !== mountainSeqRef.current) return;
+        if (fetchedRoutes.length > 0) {
+          setCachedRoutes(lat, lon, fetchedRoutes).catch(() => {});
+        } else {
+          const cachedRoutes = await getCachedRoutes(lat, lon);
+          if (cachedRoutes && cachedRoutes.length > 0 && seq === mountainSeqRef.current) {
+            fetchedRoutes = cachedRoutes;
+            setIsOfflineCached(true);
+          }
+        }
         setRoutes(fetchedRoutes);
+
+        if (pendingUrlRouteIdRef.current) {
+          const targetRouteId = pendingUrlRouteIdRef.current;
+          pendingUrlRouteIdRef.current = undefined;
+          const match = fetchedRoutes.find((r) => r.id === targetRouteId);
+          if (match) {
+            setActiveRoute(match);
+            sampleRouteProfile(match, sampleTerrainAt, 14)
+              .then(({ points, elevationGainM }) => {
+                if (seq !== mountainSeqRef.current) return;
+                setRouteProfile(points);
+                setActiveRoute((prev) =>
+                  prev && prev.id === match.id ? { ...prev, elevationGainM } : prev
+                );
+              })
+              .catch(() => {});
+          }
+        }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
-          console.error('Failed to activate mountain:', err);
+          const [cachedSummit, cachedRoutes] = await Promise.all([
+            getCachedSector(lat, lon, 'SUMMIT'),
+            getCachedRoutes(lat, lon),
+          ]);
+          if (cachedSummit && seq === mountainSeqRef.current) {
+            const mountain: SelectedMountain = {
+              ...optimisticMountain,
+              summitElevationM: cachedSummit.terrain.elevationM,
+            };
+            sectorCacheRef.current.set('SUMMIT', cachedSummit);
+            setSelectedMountain(mountain);
+            setSectorSample(cachedSummit);
+            if (cachedRoutes) setRoutes(cachedRoutes);
+            setIsOfflineCached(true);
+          } else {
+            console.error('Failed to activate mountain:', err);
+          }
         }
       } finally {
         if (seq === mountainSeqRef.current) {
@@ -322,23 +410,57 @@ export function App() {
     [nextTarget, prewarmSectors, isMobile]
   );
 
-  // Initialize on Mont Blanc once on mount (do not reset when viewport resizes across mobile/desktop)
+  // Initialize from URL query params (if present) or Mont Blanc once on mount
   const didInitRef = useRef(false);
   useEffect(() => {
     if (didInitRef.current) return;
     didInitRef.current = true;
+    const urlInit = initialUrlStateRef.current;
+    const initLat = urlInit?.lat ?? INITIAL_PEAK.lat;
+    const initLon = urlInit?.lon ?? INITIAL_PEAK.lon;
+    const initName =
+      urlInit?.name ?? (urlInit ? `Peak ${initLat.toFixed(2)}°, ${initLon.toFixed(2)}°` : INITIAL_PEAK.name);
+    const initSub = urlInit ? 'Shared Location' : INITIAL_PEAK.subtitle;
+
     activateMountain(
-      INITIAL_PEAK.name,
-      INITIAL_PEAK.subtitle,
-      INITIAL_PEAK.lat,
-      INITIAL_PEAK.lon,
+      initName,
+      initSub,
+      initLat,
+      initLon,
       false,
       !isMobile
-    );
+    ).then(() => {
+      if (urlInit?.sector && urlInit.sector !== 'SUMMIT') {
+        setActiveSector(urlInit.sector);
+        loadSectorTelemetry(
+          {
+            id: `peak-${initLat.toFixed(4)}-${initLon.toFixed(4)}`,
+            name: initName,
+            subtitle: initSub,
+            lat: initLat,
+            lon: initLon,
+            summitElevationM: 0,
+          },
+          urlInit.sector
+        );
+      }
+    });
     return () => {
       routeAbortRef.current?.abort();
     };
-  }, [activateMountain, isMobile]);
+  }, [activateMountain, isMobile, loadSectorTelemetry]);
+
+  // Keep URL query params in sync with active peak, sector, and route
+  useEffect(() => {
+    if (!selectedMountain) return;
+    syncUrlState({
+      lat: selectedMountain.lat,
+      lon: selectedMountain.lon,
+      sector: activeSector,
+      routeId: activeRoute?.id ?? null,
+      name: selectedMountain.name,
+    });
+  }, [selectedMountain, activeSector, activeRoute]);
 
   // Instant 0ms click-to-select: immediately sample DEM & show highlight, snap peak name in background
   const handleMountainTap = useCallback(
@@ -464,12 +586,39 @@ export function App() {
     try {
       const data = await fetchOpenMeteoForecast(targetLat, targetLon, targetElev);
       setForecast(data);
+      setCachedForecast(targetLat, targetLon, data).catch(() => {});
     } catch (err) {
-      setForecastError((err as Error).message || 'Failed to load Open-Meteo forecast');
+      const cached = await getCachedForecast(targetLat, targetLon);
+      if (cached) {
+        setForecast(cached);
+        setIsOfflineCached(true);
+      } else {
+        setForecastError((err as Error).message || 'Failed to load Open-Meteo forecast');
+      }
     } finally {
       setIsLoadingForecast(false);
     }
   }, [selectedMountain, sectorSample]);
+
+  const handleShareLink = useCallback(async (): Promise<boolean> => {
+    if (!selectedMountain) return false;
+    const shareUrl = window.location.href;
+    const title = `${selectedMountain.name} · Aspect`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && isMobile) {
+      try {
+        await navigator.share({ title, url: shareUrl });
+        return true;
+      } catch {
+        // Fall through to clipboard
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [selectedMountain, isMobile]);
 
   const handleZoomChange = useCallback((zoom: number) => {
     setIsGlobeView(zoom < 4.5);
@@ -496,7 +645,11 @@ export function App() {
   return (
     <main style={{ position: 'relative', width: '100vw', height: '100dvh', minHeight: '100dvh', overflow: 'hidden' }}>
       <TerrainMap
-        initialCenter={INITIAL_PEAK}
+        initialCenter={{
+          ...INITIAL_PEAK,
+          lat: initialUrlStateRef.current?.lat ?? INITIAL_PEAK.lat,
+          lon: initialUrlStateRef.current?.lon ?? INITIAL_PEAK.lon,
+        }}
         cameraTarget={cameraTarget}
         selectedMountain={selectedMountain}
         activeSector={activeSector}
@@ -504,6 +657,7 @@ export function App() {
         activeRoute={activeRoute}
         scrubPoint={scrubPoint}
         units={units}
+        terrainMode={terrainMode}
         hideControls={hideFloatingChrome}
         isMapCovered={isMapCovered}
         onMountainTap={handleMountainTap}
@@ -515,6 +669,7 @@ export function App() {
       <SearchPill
         activeLocationName={selectedMountain?.name ?? INITIAL_PEAK.name}
         units={units}
+        terrainMode={terrainMode}
         isGlobeView={isGlobeView}
         isMobile={isMobile}
         hideSearchOnMobile={isMobile && !isDrawerCollapsed}
@@ -531,6 +686,7 @@ export function App() {
         onToggleWindUnit={() =>
           setUnits((u) => ({ ...u, wind: u.wind === 'kmh' ? 'mph' : 'kmh' }))
         }
+        onChangeTerrainMode={setTerrainMode}
         onGlobalView={handleGlobalView}
         onOpenAuth={() => {
           setCloseSettingsSeq((s) => s + 1);
@@ -553,6 +709,8 @@ export function App() {
         isCollapsed={isDrawerCollapsed}
         isMobile={isMobile}
         isFullScreen={isTelemetryFullScreen}
+        isOfflineCached={isOfflineCached}
+        onShareLink={handleShareLink}
         isPeakSaved={
           selectedMountain
             ? savedPeaks.some((p) => p.id === getPeakSaveId(selectedMountain.lat, selectedMountain.lon))

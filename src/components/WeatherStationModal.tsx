@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { useSheetGesture } from '../hooks/useSheetGesture';
 import { SegmentedControl } from './SegmentedControl';
 import { formatSectorTitle } from '../core/terrain';
-import { MountainSector, SectorSample, SelectedMountain, UnitPrefs } from '../core/types';
+import { analyzeBestSummitWindows, type SummitWindow } from '../core/summitWindow';
+import type { MountainSector, SectorSample, SelectedMountain, UnitPrefs } from '../core/types';
 import {
   formatElevation,
   formatPrecip,
@@ -294,6 +295,20 @@ export function WeatherStationModal({
 
   const activeElevM = sectorSample?.terrain.elevationM ?? mountain.summitElevationM;
   const activeAspectDeg = sectorSample?.terrain.aspectDeg ?? 180;
+  const summitWindows = forecast ? analyzeBestSummitWindows(forecast.hourly, activeElevM) : [];
+
+  const handleSelectSummitWindow = (win: SummitWindow) => {
+    setExpandedDayDate(win.dayKey);
+    if (win.startIndex >= curIdx && win.startIndex < curIdx + 48) {
+      setSelectedHourIdx(win.startIndex - curIdx);
+    }
+    requestAnimationFrame(() => {
+      const target = modalScrollRef.current?.querySelector(
+        `[data-forecast-day="${win.dayKey}"]`
+      ) as HTMLElement | null;
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
 
   const ladder = curHour
     ? buildAltitudeLadder(
@@ -516,6 +531,115 @@ export function WeatherStationModal({
               </div>
             </div>
 
+            {/* Best Summit Windows Strip */}
+            {summitWindows.length > 0 && (
+              <div style={cardStyle} data-testid="summit-windows-strip">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    marginBottom: 10,
+                  }}
+                >
+                  <span className="hud-label" style={{ fontSize: 11, color: '#F5F7FA' }}>
+                    Best Summit Windows (05:00–17:00)
+                  </span>
+                  <span className="tabular-nums" style={{ fontSize: 10, color: '#8A949E' }}>
+                    Target {formatElevation(activeElevM, units.elev)}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)',
+                    gap: 8,
+                  }}
+                >
+                  {summitWindows.map((win) => {
+                    const badgeStyle =
+                      win.status === 'Optimal'
+                        ? {
+                            bg: 'rgba(52, 211, 153, 0.16)',
+                            border: 'rgba(52, 211, 153, 0.45)',
+                            color: '#34D399',
+                          }
+                        : win.status === 'Marginal'
+                          ? {
+                              bg: 'rgba(251, 191, 36, 0.16)',
+                              border: 'rgba(251, 191, 36, 0.45)',
+                              color: '#FBBF24',
+                            }
+                          : {
+                              bg: 'rgba(251, 113, 133, 0.16)',
+                              border: 'rgba(251, 113, 133, 0.45)',
+                              color: '#FB7185',
+                            };
+                    return (
+                      <button
+                        key={win.id}
+                        type="button"
+                        className="aspect-row-btn"
+                        onClick={() => handleSelectSummitWindow(win)}
+                        style={{
+                          textAlign: 'left',
+                          padding: '10px 12px',
+                          borderRadius: 14,
+                          background: 'rgba(255, 255, 255, 0.04)',
+                          border: '0.5px solid rgba(255, 255, 255, 0.1)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 5,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                          }}
+                        >
+                          <span style={{ fontSize: 12, fontWeight: 700, color: '#F5F7FA' }}>
+                            {win.dayLabel}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 9,
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: 9999,
+                              background: badgeStyle.bg,
+                              border: `0.5px solid ${badgeStyle.border}`,
+                              color: badgeStyle.color,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {win.status}
+                          </span>
+                        </div>
+                        <div
+                          className="tabular-nums"
+                          style={{ fontSize: 11, color: '#CBD5E1', fontWeight: 600 }}
+                        >
+                          {win.timeBlock}
+                        </div>
+                        <div
+                          className="tabular-nums"
+                          style={{ fontSize: 10, color: '#8A949E' }}
+                        >
+                          Gust {formatWindValue(win.peakGustKph, units.wind)} {windUnitLabel(units.wind)} · Precip{' '}
+                          {win.maxPrecipProbPct}%
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* 2. Interactive 48-Hour Forecast Strip + SVG Trend Chart */}
             <div style={cardStyle}>
               <div
@@ -668,6 +792,7 @@ export function WeatherStationModal({
                   return (
                     <div
                       key={day.date}
+                      data-forecast-day={day.date}
                       style={{
                         borderTop: idx > 0 ? '0.5px solid rgba(255, 255, 255, 0.08)' : 'none',
                         overflow: 'hidden',

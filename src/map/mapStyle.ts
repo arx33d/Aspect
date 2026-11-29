@@ -59,6 +59,18 @@ export function buildAspectMapStyle(isMobileGpu = false): StyleSpecification {
         tiles: [contourUrl],
         maxzoom: isMobileGpu ? 13 : 14,
       },
+      'terrain-slope-overlay': {
+        type: 'raster',
+        tiles: ['aspect-slope://{z}/{x}/{y}'],
+        tileSize: 256,
+        maxzoom: isMobileGpu ? 13 : 14,
+      },
+      'terrain-aspect-overlay': {
+        type: 'raster',
+        tiles: ['aspect-aspect://{z}/{x}/{y}'],
+        tileSize: 256,
+        maxzoom: isMobileGpu ? 13 : 14,
+      },
       'massif-ring': {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
@@ -124,6 +136,30 @@ export function buildAspectMapStyle(isMobileGpu = false): StyleSpecification {
           'hillshade-shadow-color': '#1A2028',
           'hillshade-highlight-color': '#CBD5E1',
           'hillshade-accent-color': '#4A5568',
+        },
+      },
+      {
+        id: 'slope-overlay-layer',
+        type: 'raster',
+        source: 'terrain-slope-overlay',
+        layout: {
+          visibility: 'none',
+        },
+        paint: {
+          'raster-opacity': 0.82,
+          'raster-resampling': 'linear',
+        },
+      },
+      {
+        id: 'aspect-overlay-layer',
+        type: 'raster',
+        source: 'terrain-aspect-overlay',
+        layout: {
+          visibility: 'none',
+        },
+        paint: {
+          'raster-opacity': 0.78,
+          'raster-resampling': 'linear',
         },
       },
       {

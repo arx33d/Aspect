@@ -3,17 +3,19 @@ import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { sharedDemSource } from './demTileSampler';
 import { buildAspectMapStyle } from './mapStyle';
+import { registerTerrainOverlayProtocols } from './terrainOverlayProtocol';
 import {
   buildMassifRingCoords,
   buildSectorWedgeCoords,
   formatSectorTitle,
 } from '../core/terrain';
-import {
+import type {
   HikingRoute,
   MountainSector,
   RouteProfilePoint,
   SectorSample,
   SelectedMountain,
+  TerrainOverlayMode,
   UnitPrefs,
 } from '../core/types';
 import { formatElevation, formatTemp, formatWindValue, windUnitLabel } from '../core/units';
@@ -23,6 +25,7 @@ function ensureContourProtocol() {
   if (!protocolRegistered) {
     maplibregl.setWorkerUrl(maplibreWorkerUrl);
     sharedDemSource.setupMaplibre(maplibregl);
+    registerTerrainOverlayProtocols(maplibregl);
     protocolRegistered = true;
   }
 }
@@ -43,6 +46,7 @@ interface TerrainMapProps {
   activeRoute: HikingRoute | null;
   scrubPoint: RouteProfilePoint | null;
   units: UnitPrefs;
+  terrainMode?: TerrainOverlayMode;
   hideControls?: boolean;
   isMapCovered?: boolean;
   onMountainTap: (lat: number, lon: number) => void;
@@ -60,6 +64,7 @@ export function TerrainMap({
   activeRoute,
   scrubPoint,
   units,
+  terrainMode = 'standard',
   hideControls = false,
   isMapCovered = false,
   onMountainTap,
@@ -83,6 +88,10 @@ export function TerrainMap({
 
   const onCameraMovingRef = useRef(onCameraMovingChange);
   onCameraMovingRef.current = onCameraMovingChange;
+
+  const terrainModeRef = useRef<TerrainOverlayMode>(terrainMode);
+  terrainModeRef.current = terrainMode;
+
 
   useEffect(() => {
     const container = containerRef.current;
@@ -145,6 +154,13 @@ export function TerrainMap({
 
     map.on('load', () => {
       styleLoadedRef.current = true;
+      const mode = terrainModeRef.current;
+      if (map.getLayer('slope-overlay-layer')) {
+        map.setLayoutProperty('slope-overlay-layer', 'visibility', mode === 'slope' ? 'visible' : 'none');
+      }
+      if (map.getLayer('aspect-overlay-layer')) {
+        map.setLayoutProperty('aspect-overlay-layer', 'visibility', mode === 'aspect' ? 'visible' : 'none');
+      }
     });
 
     map.on('click', (e: maplibregl.MapMouseEvent) => {
@@ -193,6 +209,7 @@ export function TerrainMap({
     };
   }, []);
 
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !cameraTarget) return;
@@ -219,6 +236,7 @@ export function TerrainMap({
   }, [cameraTarget]);
 
   // Fit bounds when a hiking route is selected
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !activeRoute || activeRoute.coordinates.length < 2) return;
@@ -237,6 +255,7 @@ export function TerrainMap({
   }, [activeRoute]);
 
   // Sync GeoJSON massif ring, sector wedge, active route, and endpoints
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -341,6 +360,7 @@ export function TerrainMap({
   }, [selectedMountain, activeSector, activeRoute, scrubPoint]);
 
   // Sync native WebGL GeoJSON summit pin & sector probe (zero DOM Marker LOD jitter)
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -406,13 +426,35 @@ export function TerrainMap({
   }, [selectedMountain, activeSector, sectorSample, units]);
 
   // Pause any in-flight camera animation when viewport is 100% covered
+
   useEffect(() => {
     if (isMapCovered) {
       mapRef.current?.stop();
     }
   }, [isMapCovered]);
 
+  // Toggle 3D Terrain Overlay Mode (Standard | Slope | Aspect)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
+    if (map.getLayer('slope-overlay-layer')) {
+      map.setLayoutProperty(
+        'slope-overlay-layer',
+        'visibility',
+        terrainMode === 'slope' ? 'visible' : 'none'
+      );
+    }
+    if (map.getLayer('aspect-overlay-layer')) {
+      map.setLayoutProperty(
+        'aspect-overlay-layer',
+        'visibility',
+        terrainMode === 'aspect' ? 'visible' : 'none'
+      );
+    }
+  }, [terrainMode]);
+
   // Fade out left-side map controls in Immersive Telemetry Mode
+
   useEffect(() => {
     const ctrl = containerRef.current?.querySelector('.maplibregl-ctrl-top-left') as HTMLElement | null;
     if (!ctrl) return;
