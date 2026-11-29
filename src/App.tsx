@@ -11,6 +11,7 @@ import { getSectorBearing, offsetLatLon } from './core/terrain';
 import type {
   HikingRoute,
   MountainSector,
+  MountainWaypoint,
   RouteProfilePoint,
   SearchResult,
   SectorSample,
@@ -32,6 +33,7 @@ import { CameraTarget, TerrainMap } from './map/TerrainMap';
 import { fetchOpenMeteoForecast, FullWeatherForecast } from './services/openMeteo';
 import {
   fetchHikingRoutesNearPeak,
+  fetchMountainWaypoints,
   sampleRouteProfile,
   snapToNearestPeak,
 } from './services/overpassRoutes';
@@ -97,6 +99,8 @@ export function App() {
   const [routeProfile, setRouteProfile] = useState<RouteProfilePoint[]>([]);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
   const [scrubPoint, setScrubPoint] = useState<RouteProfilePoint | null>(null);
+  const [waypoints, setWaypoints] = useState<MountainWaypoint[]>([]);
+  const [activeWaypointId, setActiveWaypointId] = useState<string | null>(null);
 
   const [cameraTarget, setCameraTarget] = useState<CameraTarget | null>(null);
   const [units, setUnits] = useState<UnitPrefs>({ temp: 'C', elev: 'm', wind: 'kmh' });
@@ -276,6 +280,8 @@ export function App() {
       setActiveRoute(null);
       setRouteProfile([]);
       setScrubPoint(null);
+      setWaypoints([]);
+      setActiveWaypointId(null);
       setRoutes([]);
       setIsLoadingRoutes(true);
       if (openDrawer) {
@@ -347,12 +353,25 @@ export function App() {
             }
           });
 
-        let fetchedRoutes = await fetchHikingRoutesNearPeak(
-          lat,
-          lon,
-          controller.signal
-        );
+        const [routesOutcome, waypointsOutcome] = await Promise.allSettled([
+          fetchHikingRoutesNearPeak(lat, lon, controller.signal),
+          fetchMountainWaypoints(
+            lat,
+            lon,
+            name,
+            terrain.elevationM,
+            async (wLat, wLon) => (await sampleTerrainAt(wLat, wLon)).terrain.elevationM,
+            controller.signal
+          ),
+        ]);
         if (seq !== mountainSeqRef.current) return;
+
+        if (waypointsOutcome.status === 'fulfilled') {
+          setWaypoints(waypointsOutcome.value);
+        }
+
+        let fetchedRoutes =
+          routesOutcome.status === 'fulfilled' ? routesOutcome.value : [];
         if (fetchedRoutes.length > 0) {
           setCachedRoutes(lat, lon, fetchedRoutes).catch(() => {});
         } else {
@@ -558,6 +577,34 @@ export function App() {
     }
   }, []);
 
+  const handleSelectWaypoint = useCallback(
+    async (wp: MountainWaypoint) => {
+      setActiveWaypointId(wp.id);
+      setScrubPoint(null);
+      setIsGlobeView(false);
+      nextTarget(wp.lat, wp.lon, 'waypoint');
+      setIsSampling(true);
+      try {
+        const { terrain, telemetry } = await sampleTerrainAt(wp.lat, wp.lon);
+        setSectorSample({
+          sector: activeSector,
+          lat: wp.lat,
+          lon: wp.lon,
+          terrain: {
+            ...terrain,
+            elevationM: wp.elevationM || terrain.elevationM,
+          },
+          telemetry,
+        });
+      } catch {
+        // Keep existing telemetry if offline
+      } finally {
+        setIsSampling(false);
+      }
+    },
+    [activeSector, nextTarget]
+  );
+
   const handleGlobalView = useCallback(() => {
     const lat = selectedMountain?.lat ?? INITIAL_PEAK.lat;
     const lon = selectedMountain?.lon ?? INITIAL_PEAK.lon;
@@ -655,12 +702,16 @@ export function App() {
         activeSector={activeSector}
         sectorSample={sectorSample}
         activeRoute={activeRoute}
+        routeProfile={routeProfile}
+        waypoints={waypoints}
         scrubPoint={scrubPoint}
         units={units}
         terrainMode={terrainMode}
         hideControls={hideFloatingChrome}
         isMapCovered={isMapCovered}
         onMountainTap={handleMountainTap}
+        onScrubRoutePoint={setScrubPoint}
+        onSelectWaypoint={handleSelectWaypoint}
         onZoomChange={handleZoomChange}
         onGlobalView={handleGlobalView}
         onCameraMovingChange={handleCameraMovingChange}
@@ -710,6 +761,9 @@ export function App() {
         isMobile={isMobile}
         isFullScreen={isTelemetryFullScreen}
         isOfflineCached={isOfflineCached}
+        waypoints={waypoints}
+        activeWaypointId={activeWaypointId}
+        onSelectWaypoint={handleSelectWaypoint}
         onShareLink={handleShareLink}
         isPeakSaved={
           selectedMountain

@@ -8,10 +8,12 @@ import {
   buildMassifRingCoords,
   buildSectorWedgeCoords,
   formatSectorTitle,
+  haversineKm,
 } from '../core/terrain';
 import type {
   HikingRoute,
   MountainSector,
+  MountainWaypoint,
   RouteProfilePoint,
   SectorSample,
   SelectedMountain,
@@ -34,7 +36,7 @@ export interface CameraTarget {
   id: number;
   lat: number;
   lon: number;
-  mode: 'peak' | 'globe';
+  mode: 'peak' | 'globe' | 'waypoint';
 }
 
 interface TerrainMapProps {
@@ -44,12 +46,16 @@ interface TerrainMapProps {
   activeSector: MountainSector;
   sectorSample: SectorSample | null;
   activeRoute: HikingRoute | null;
+  routeProfile?: readonly RouteProfilePoint[];
+  waypoints?: readonly MountainWaypoint[];
   scrubPoint: RouteProfilePoint | null;
   units: UnitPrefs;
   terrainMode?: TerrainOverlayMode;
   hideControls?: boolean;
   isMapCovered?: boolean;
   onMountainTap: (lat: number, lon: number) => void;
+  onScrubRoutePoint?: (pt: RouteProfilePoint | null) => void;
+  onSelectWaypoint?: (wp: MountainWaypoint) => void;
   onZoomChange?: (zoom: number) => void;
   onGlobalView?: () => void;
   onCameraMovingChange?: (isMoving: boolean) => void;
@@ -62,12 +68,16 @@ export function TerrainMap({
   activeSector,
   sectorSample,
   activeRoute,
+  routeProfile = [],
+  waypoints = [],
   scrubPoint,
   units,
   terrainMode = 'standard',
   hideControls = false,
   isMapCovered = false,
   onMountainTap,
+  onScrubRoutePoint,
+  onSelectWaypoint,
   onZoomChange,
   onGlobalView,
   onCameraMovingChange,
@@ -91,6 +101,21 @@ export function TerrainMap({
 
   const terrainModeRef = useRef<TerrainOverlayMode>(terrainMode);
   terrainModeRef.current = terrainMode;
+
+  const activeRouteRef = useRef<HikingRoute | null>(activeRoute);
+  activeRouteRef.current = activeRoute;
+
+  const routeProfileRef = useRef<readonly RouteProfilePoint[]>(routeProfile);
+  routeProfileRef.current = routeProfile;
+
+  const waypointsRef = useRef<readonly MountainWaypoint[]>(waypoints);
+  waypointsRef.current = waypoints;
+
+  const onScrubRoutePointRef = useRef(onScrubRoutePoint);
+  onScrubRoutePointRef.current = onScrubRoutePoint;
+
+  const onSelectWaypointRef = useRef(onSelectWaypoint);
+  onSelectWaypointRef.current = onSelectWaypoint;
 
 
   useEffect(() => {
@@ -163,7 +188,177 @@ export function TerrainMap({
       }
     });
 
+    const hoverPopup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 12,
+      className: 'aspect-waypoint-popup',
+    });
+
+    const isPointNearRouteScreen = (pt: maplibregl.Point, route: HikingRoute): boolean => {
+      const coords = route.coordinates;
+      if (coords.length < 2) return false;
+      const hitRadiusSq = 14 * 14;
+      for (let i = 1; i < coords.length; i++) {
+        const a = map.project(coords[i - 1]);
+        const b = map.project(coords[i]);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lenSq = dx * dx + dy * dy;
+        const t =
+          lenSq > 0
+            ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq))
+            : 0;
+        const px = a.x + t * dx;
+        const py = a.y + t * dy;
+        const distSq = (pt.x - px) ** 2 + (pt.y - py) ** 2;
+        if (distSq <= hitRadiusSq) return true;
+      }
+      return false;
+    };
+
+    const snapClickToProfilePoint = (
+      lng: number,
+      lat: number
+    ): RouteProfilePoint | null => {
+      const profile = routeProfileRef.current;
+      if (profile.length > 0) {
+        let best = profile[0];
+        let bestDist = Infinity;
+        for (const pt of profile) {
+          const d = haversineKm([lng, lat], [pt.lon, pt.lat]);
+          if (d < bestDist) {
+            bestDist = d;
+            best = pt;
+          }
+        }
+        return best;
+      }
+      const route = activeRouteRef.current;
+      if (!route || route.coordinates.length === 0) return null;
+      let bestCoord = route.coordinates[0];
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < route.coordinates.length; i++) {
+        const d = haversineKm([lng, lat], route.coordinates[i]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestCoord = route.coordinates[i];
+          bestIdx = i;
+        }
+      }
+      const fallbackElev = sectorSample?.terrain.elevationM ?? selectedMountain?.summitElevationM ?? 0;
+      const fallbackTelem = sectorSample?.telemetry;
+      if (!fallbackTelem) return null;
+      return {
+        index: bestIdx,
+        distanceKm: Number(((bestIdx / Math.max(1, route.coordinates.length - 1)) * route.distanceKm).toFixed(2)),
+        lat: bestCoord[1],
+        lon: bestCoord[0],
+        elevationM: fallbackElev,
+        actualTempC: fallbackTelem.actualTempC,
+        trueFeelTempC: fallbackTelem.trueFeelTempC,
+        windKph: fallbackTelem.windKph,
+        slopeDeg: sectorSample?.terrain.slopeDeg ?? 18,
+        terrain: sectorSample?.terrain ?? {
+          elevationM: fallbackElev,
+          slopeDeg: 18,
+          aspectDeg: 180,
+          aspectCardinal: 'S',
+        },
+        telemetry: fallbackTelem,
+      };
+    };
+
+    map.on('mousemove', (e: maplibregl.MapMouseEvent) => {
+      const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
+        [e.point.x - 14, e.point.y - 14],
+        [e.point.x + 14, e.point.y + 14],
+      ];
+
+      const wpHits = map.getLayer('waypoint-circle')
+        ? map.queryRenderedFeatures(bbox, { layers: ['waypoint-circle'] })
+        : [];
+      if (wpHits.length > 0) {
+        map.getCanvas().style.cursor = 'pointer';
+        const props = wpHits[0].properties as { name?: string; eleLabel?: string; badge?: string } | undefined;
+        const geom = wpHits[0].geometry as GeoJSON.Point | undefined;
+        if (props?.name && geom?.coordinates) {
+          const el = document.createElement('div');
+          el.style.cssText =
+            'font-family:var(--font-display);font-size:11px;font-weight:600;color:#F5F7FA;background:rgba(20,22,26,0.92);padding:4px 8px;border-radius:8px;border:0.5px solid rgba(255,255,255,0.18);';
+          el.textContent = `${props.badge ?? ''} · ${props.name} (${props.eleLabel ?? ''})`;
+          hoverPopup.setLngLat(geom.coordinates as [number, number]).setDOMContent(el).addTo(map);
+        }
+        return;
+      }
+
+      hoverPopup.remove();
+
+      const routeLayers = ['active-route-line', 'active-route-casing'].filter((id) =>
+        Boolean(map.getLayer(id))
+      );
+      const routeHits =
+        activeRouteRef.current && routeLayers.length > 0
+          ? map.queryRenderedFeatures(bbox, { layers: routeLayers })
+          : [];
+      const nearRoute =
+        routeHits.length > 0 ||
+        (activeRouteRef.current ? isPointNearRouteScreen(e.point, activeRouteRef.current) : false);
+
+      map.getCanvas().style.cursor = nearRoute ? 'pointer' : 'pointer';
+    });
+
     map.on('click', (e: maplibregl.MapMouseEvent) => {
+      const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
+        [e.point.x - 14, e.point.y - 14],
+        [e.point.x + 14, e.point.y + 14],
+      ];
+
+      // 1. Intercept clicks on camp / hut / col / summit waypoints
+      const wpLayers = ['waypoint-circle', 'waypoint-label'].filter((id) =>
+        Boolean(map.getLayer(id))
+      );
+      if (wpLayers.length > 0) {
+        const wpHits = map.queryRenderedFeatures(bbox, { layers: wpLayers });
+        if (wpHits.length > 0) {
+          const wpId = wpHits[0].properties?.id as string | undefined;
+          const match = waypointsRef.current.find((w) => w.id === wpId);
+          if (match) {
+            e.preventDefault();
+            onSelectWaypointRef.current?.(match);
+            return;
+          }
+        }
+      }
+
+      // 2. Intercept clicks near active 3D route polyline BEFORE triggering onMountainTap
+      if (activeRouteRef.current) {
+        const routeLayers = ['active-route-line', 'active-route-casing'].filter((id) =>
+          Boolean(map.getLayer(id))
+        );
+        const routeHits =
+          routeLayers.length > 0
+            ? map.queryRenderedFeatures(bbox, { layers: routeLayers })
+            : [];
+        const nearRoute =
+          routeHits.length > 0 || isPointNearRouteScreen(e.point, activeRouteRef.current);
+
+        if (nearRoute) {
+          e.preventDefault();
+          const snapped = snapClickToProfilePoint(e.lngLat.lng, e.lngLat.lat);
+          if (snapped) {
+            onScrubRoutePointRef.current?.(snapped);
+            map.easeTo({
+              center: [snapped.lon, snapped.lat],
+              duration: 380,
+              essential: true,
+            });
+          }
+          return;
+        }
+      }
+
       onMountainTapRef.current(e.lngLat.lat, e.lngLat.lng);
     });
 
@@ -199,6 +394,7 @@ export function TerrainMap({
     mapRef.current = map;
 
     return () => {
+      hoverPopup.remove();
       if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
       resizeObserver.disconnect();
       window.removeEventListener('orientationchange', scheduleResize);
@@ -221,6 +417,14 @@ export function TerrainMap({
         pitch: 0,
         bearing: 0,
         duration: 1600,
+        essential: true,
+      });
+    } else if (cameraTarget.mode === 'waypoint') {
+      map.flyTo({
+        center: [cameraTarget.lon, cameraTarget.lat],
+        zoom: 14.0,
+        pitch: 60,
+        duration: 850,
         essential: true,
       });
     } else {
@@ -424,6 +628,40 @@ export function TerrainMap({
       map.once('load', syncPins);
     }
   }, [selectedMountain, activeSector, sectorSample, units]);
+
+  // Sync Mountain Waypoints (Base Camp, C1-C4, Alpine Huts, Cols, Summit)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const syncWaypoints = () => {
+      const src = map.getSource('mountain-waypoints') as maplibregl.GeoJSONSource | undefined;
+      if (!src) return;
+      src.setData({
+        type: 'FeatureCollection',
+        features: waypoints.map((wp) => ({
+          type: 'Feature',
+          properties: {
+            id: wp.id,
+            name: wp.name,
+            kind: wp.kind,
+            badge: wp.badge,
+            eleLabel: formatElevation(wp.elevationM, units.elev),
+          },
+          geometry: {
+            type: 'Point',
+            coordinates: [wp.lon, wp.lat],
+          },
+        })),
+      });
+    };
+
+    if (map.isStyleLoaded()) {
+      syncWaypoints();
+    } else {
+      map.once('load', syncWaypoints);
+    }
+  }, [waypoints, units.elev]);
 
   // Pause any in-flight camera animation when viewport is 100% covered
 

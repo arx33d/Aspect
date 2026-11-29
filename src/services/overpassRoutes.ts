@@ -2,9 +2,11 @@ import { haversineKm } from '../core/terrain';
 import { buildStitchedRoutes, type OsmWaySegment } from '../core/trailGraph';
 import type {
   HikingRoute,
+  MountainWaypoint,
   RouteProfilePoint,
   TelemetrySnapshot,
   TerrainSample,
+  WaypointKind,
 } from '../core/types';
 
 const OVERPASS_ENDPOINTS = [
@@ -25,6 +27,7 @@ const MIRROR_COOLDOWN_MS = 60000;
 
 const mirrorCooldowns = new Map<string, number>();
 const routeCache = new Map<string, HikingRoute[]>();
+const waypointCache = new Map<string, MountainWaypoint[]>();
 const peakSnapCache = new Map<string, SnappedPeak | null>();
 
 interface OverpassGeomPt {
@@ -44,6 +47,7 @@ interface OverpassElement {
   id: number;
   lat?: number;
   lon?: number;
+  center?: OverpassGeomPt;
   nodes?: number[];
   tags?: Record<string, string>;
   geometry?: OverpassGeomPt[];
@@ -362,7 +366,7 @@ async function fetchRelationGeometryCoords(
   _base: string,
   relationId: number,
   signal?: AbortSignal
-): Promise<Array<[number, number]>> {
+): Promise<{ coords: Array<[number, number]>; tags?: Record<string, string> }> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), 12000);
   const onAbort = () => timeout.abort();
@@ -408,10 +412,10 @@ async function fetchRelationGeometryCoords(
         for (const seg of wayMap.values()) segments.push(seg);
       }
 
-      return stitchSegments(segments);
+      return { coords: stitchSegments(segments), tags: relationEl?.tags };
     }
 
-    return [];
+    return { coords: [] };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
@@ -489,7 +493,11 @@ async function fetchWaymarkedRoutesNearPeak(
 
   const resolved = await Promise.all(
     candidates.map(async (item): Promise<HikingRoute | null> => {
-      const rawCoords = await fetchRelationGeometryCoords(item.base, item.id, signal);
+      const { coords: rawCoords, tags } = await fetchRelationGeometryCoords(
+        item.base,
+        item.id,
+        signal
+      );
       if (rawCoords.length < 2) return null;
 
       const clipped = clipCoordsNearSummit(rawCoords, summitLon, summitLat, 16);
@@ -507,7 +515,9 @@ async function fetchWaymarkedRoutesNearPeak(
         coordinates: coords,
         distanceKm: Number(distanceKm.toFixed(1)),
         elevationGainM: Math.round(distanceKm * 185),
-        difficulty: formatDifficulty(undefined, item.kind),
+        difficulty: formatDifficulty(tags, item.kind),
+        sacScale: tags?.sac_scale,
+        osmTags: tags,
       };
     })
   );
@@ -627,6 +637,7 @@ export async function fetchHikingRoutesNearPeak(
         elevationGainM: Math.round(distanceKm * 185),
         difficulty: formatDifficulty(el.tags),
         sacScale: el.tags?.sac_scale,
+        osmTags: el.tags,
       });
     }
   }
@@ -734,4 +745,163 @@ export async function sampleRouteProfile(
     points,
     elevationGainM: Math.round(elevationGainM),
   };
+}
+
+const CAMP_NAME_RE =
+  /(base camp|camp\s*[1-9]|high camp|bivouac|bivacco|refuge|rifugio|hütte|hut)/i;
+
+function classifyWaypoint(
+  name: string,
+  tags?: Record<string, string>
+): { kind: WaypointKind; badge: string } | null {
+  const lower = name.toLowerCase();
+  if (tags?.tourism === 'alpine_hut' || tags?.tourism === 'wilderness_hut' || tags?.amenity === 'shelter') {
+    return { kind: 'hut', badge: 'HUT' };
+  }
+  if (/refuge|rifugio|hütte|hut|bivouac|bivacco/.test(lower)) {
+    return { kind: 'hut', badge: 'HUT' };
+  }
+  if (/base\s*camp/.test(lower)) {
+    return { kind: 'base_camp', badge: 'BC' };
+  }
+  if (/camp\s*[1-9]|high\s*camp/.test(lower) || tags?.backcountry === 'yes') {
+    return { kind: 'high_camp', badge: 'CAMP' };
+  }
+  if (tags?.tourism === 'camp_site') {
+    return { kind: 'base_camp', badge: 'BC' };
+  }
+  if (tags?.mountain_pass === 'yes') {
+    return { kind: 'col', badge: 'COL' };
+  }
+  return null;
+}
+
+/**
+ * Query real OpenStreetMap camps, bivouacs, alpine huts, shelters, and cols within 8.5 km.
+ * Returns [] if no real OSM staging points exist (never fabricates fake camps).
+ */
+export async function fetchMountainWaypoints(
+  summitLat: number,
+  summitLon: number,
+  summitName: string,
+  summitElevationM: number,
+  sampleElevFn: (lat: number, lon: number) => Promise<number>,
+  signal?: AbortSignal
+): Promise<MountainWaypoint[]> {
+  const cacheKey = `${summitLat.toFixed(3)},${summitLon.toFixed(3)}`;
+  const cached = waypointCache.get(cacheKey);
+  if (cached) return cached;
+
+  const latStr = summitLat.toFixed(5);
+  const lonStr = summitLon.toFixed(5);
+  const query = `[out:json][timeout:10];(node["tourism"~"^(camp_site|alpine_hut|wilderness_hut)$"](around:${SEARCH_RADIUS_M},${latStr},${lonStr});way["tourism"~"^(camp_site|alpine_hut|wilderness_hut)$"](around:${SEARCH_RADIUS_M},${latStr},${lonStr});node["backcountry"="yes"](around:${SEARCH_RADIUS_M},${latStr},${lonStr});node["amenity"="shelter"](around:${SEARCH_RADIUS_M},${latStr},${lonStr});node["mountain_pass"="yes"]["name"](around:${SEARCH_RADIUS_M},${latStr},${lonStr});node["name"~"(base camp|camp [1-9]|high camp|bivouac|bivacco|refuge|rifugio|hütte|hut)",i](around:${SEARCH_RADIUS_M},${latStr},${lonStr}););out center;`;
+
+  let elements: OverpassElement[] = [];
+  try {
+    const data = await queryOverpass(query, signal);
+    elements = data.elements ?? [];
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    return [];
+  }
+
+  const rawPoints: Array<{
+    id: string;
+    name: string;
+    kind: WaypointKind;
+    badge: string;
+    lat: number;
+    lon: number;
+    tagEle?: number;
+  }> = [];
+
+  for (const el of elements) {
+    const lat = el.lat ?? el.center?.lat;
+    const lon = el.lon ?? el.center?.lon;
+    if (typeof lat !== 'number' || typeof lon !== 'number') continue;
+
+    const name = el.tags?.name?.trim() || (el.tags?.tourism === 'camp_site' ? 'Camp Site' : el.tags?.amenity === 'shelter' ? 'Alpine Shelter' : '');
+    if (!name) continue;
+
+    const classified = classifyWaypoint(name, el.tags);
+    if (!classified && !CAMP_NAME_RE.test(name)) continue;
+    if (!classified) continue;
+
+    const parsedEle = el.tags?.ele ? Number(el.tags.ele) : NaN;
+    rawPoints.push({
+      id: `wp-${el.type}-${el.id}`,
+      name,
+      kind: classified.kind,
+      badge: classified.badge,
+      lat,
+      lon,
+      tagEle: Number.isFinite(parsedEle) ? Math.round(parsedEle) : undefined,
+    });
+  }
+
+  if (rawPoints.length === 0) {
+    waypointCache.set(cacheKey, []);
+    return [];
+  }
+
+  // Deduplicate by normalized name or < 120m proximity
+  const deduped: typeof rawPoints = [];
+  const seenNames = new Set<string>();
+  for (const pt of rawPoints) {
+    const norm = pt.name.toLowerCase();
+    if (seenNames.has(norm)) continue;
+    if (deduped.some((d) => haversineKm([d.lon, d.lat], [pt.lon, pt.lat]) < 0.12)) {
+      continue;
+    }
+    seenNames.add(norm);
+    deduped.push(pt);
+    if (deduped.length >= 14) break;
+  }
+
+  const resolved: MountainWaypoint[] = await Promise.all(
+    deduped.map(async (pt) => {
+      let elevationM = pt.tagEle;
+      if (elevationM === undefined) {
+        try {
+          elevationM = Math.round(await sampleElevFn(pt.lat, pt.lon));
+        } catch {
+          elevationM = Math.round(summitElevationM * 0.7);
+        }
+      }
+      return {
+        id: pt.id,
+        name: pt.name,
+        kind: pt.kind,
+        badge: pt.badge,
+        lat: pt.lat,
+        lon: pt.lon,
+        elevationM,
+      };
+    })
+  );
+
+  // Sort chronologically by elevation from lowest Base Camp up to Summit
+  resolved.sort((a, b) => a.elevationM - b.elevationM);
+
+  // Assign sequential C1..C4 badges to high_camp entries
+  let campNum = 1;
+  for (const wp of resolved) {
+    if (wp.kind === 'high_camp') {
+      wp.badge = `C${Math.min(4, campNum++)}`;
+    }
+  }
+
+  // Append Summit as final stage
+  resolved.push({
+    id: `wp-summit-${summitLat.toFixed(4)}-${summitLon.toFixed(4)}`,
+    name: summitName,
+    kind: 'summit',
+    badge: 'SUMMIT',
+    lat: summitLat,
+    lon: summitLon,
+    elevationM: Math.round(summitElevationM),
+  });
+
+  waypointCache.set(cacheKey, resolved);
+  return resolved;
 }

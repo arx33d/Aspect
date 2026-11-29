@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
-import { RouteProfilePoint, UnitPrefs } from '../core/types';
+import { haversineKm } from '../core/terrain';
+import type { SegmentClassification } from '../core/trailAnalyzer';
+import type { MountainWaypoint, RouteProfilePoint, UnitPrefs } from '../core/types';
 import { formatElevation, formatTemp, formatWindValue, windUnitLabel } from '../core/units';
 
 interface RouteProfileChartProps {
   routeName: string;
   points: readonly RouteProfilePoint[];
+  segments?: readonly SegmentClassification[];
+  waypoints?: readonly MountainWaypoint[];
+  activeScrubPoint?: RouteProfilePoint | null;
   isLoading: boolean;
   units: UnitPrefs;
   onScrubPoint: (point: RouteProfilePoint | null) => void;
@@ -14,6 +19,9 @@ interface RouteProfileChartProps {
 export function RouteProfileChart({
   routeName,
   points,
+  segments = [],
+  waypoints = [],
+  activeScrubPoint = null,
   isLoading,
   units,
   onScrubPoint,
@@ -67,10 +75,48 @@ export function RouteProfileChart({
     return { x, y, pt };
   });
 
+  const externalIdx =
+    activeScrubPoint !== null
+      ? points.findIndex((p) => p.index === activeScrubPoint.index)
+      : -1;
+
   const resolvedIdx =
-    lockedIdx !== null ? lockedIdx : hoverIdx !== null ? hoverIdx : coords.length - 1;
+    lockedIdx !== null
+      ? lockedIdx
+      : hoverIdx !== null
+        ? hoverIdx
+        : externalIdx >= 0
+          ? externalIdx
+          : coords.length - 1;
   const activePt = coords[Math.min(resolvedIdx, coords.length - 1)];
+  const activeSeg = segments[Math.min(resolvedIdx, Math.max(0, segments.length - 1))];
+  const activeColor = activeSeg?.color ?? '#0A84FF';
   const isLocked = lockedIdx !== null;
+
+  // Match nearby camps/huts/cols to closest point on profile curve
+  const plottedWaypoints = waypoints
+    .filter((wp) => wp.kind !== 'summit')
+    .map((wp) => {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < coords.length; i++) {
+        const d = haversineKm([wp.lon, wp.lat], [coords[i].pt.lon, coords[i].pt.lat]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      return bestDist <= 1.2 ? { wp, coord: coords[bestIdx] } : null;
+    })
+    .filter((x): x is { wp: MountainWaypoint; coord: (typeof coords)[number] } => x !== null);
+
+  let nearestWp: { wp: MountainWaypoint; distKm: number } | null = null;
+  for (const wp of waypoints) {
+    const d = haversineKm([wp.lon, wp.lat], [activePt.pt.lon, activePt.pt.lat]);
+    if (d <= 1.5 && (!nearestWp || d < nearestWp.distKm)) {
+      nearestWp = { wp, distKm: d };
+    }
+  }
 
   const findNearestIdx = (e: React.MouseEvent<SVGSVGElement>): number => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -202,7 +248,7 @@ export function RouteProfileChart({
           justifyContent: 'space-between',
           fontSize: 10,
           color: '#8A949E',
-          marginBottom: 6,
+          marginBottom: 4,
         }}
       >
         <span>
@@ -216,6 +262,30 @@ export function RouteProfileChart({
           · {formatWindValue(activePt.pt.windKph, units.wind)} {windUnitLabel(units.wind)}
         </span>
       </div>
+
+      {activeSeg && (
+        <div
+          className="tabular-nums"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            fontSize: 9,
+            color: '#8A949E',
+            marginBottom: 6,
+          }}
+        >
+          <span style={{ color: activeColor, fontWeight: 600 }}>
+            {activeSeg.shortLabel} · {activeSeg.officialGrade}
+          </span>
+          {nearestWp && (
+            <span style={{ color: '#CBD5E1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Near {nearestWp.wp.badge} {nearestWp.wp.name}
+            </span>
+          )}
+        </div>
+      )}
 
       <svg
         data-testid="route-profile-svg"
@@ -235,14 +305,55 @@ export function RouteProfileChart({
           stroke="rgba(255, 255, 255, 0.1)"
           strokeWidth="1"
         />
-        <polygon points={areaStr} fill="rgba(10, 132, 255, 0.14)" />
-        <polyline
-          fill="none"
-          stroke="#0A84FF"
-          strokeWidth="1.8"
-          strokeLinejoin="round"
-          points={polylineStr}
-        />
+        <polygon points={areaStr} fill="rgba(10, 132, 255, 0.12)" />
+        {segments.length >= coords.length - 1 ? (
+          coords.slice(0, -1).map((c, idx) => {
+            const next = coords[idx + 1];
+            const segColor = segments[idx]?.color ?? '#0A84FF';
+            return (
+              <line
+                key={idx}
+                x1={c.x}
+                y1={c.y}
+                x2={next.x}
+                y2={next.y}
+                stroke={segColor}
+                strokeWidth="2.1"
+                strokeLinecap="round"
+              />
+            );
+          })
+        ) : (
+          <polyline
+            fill="none"
+            stroke="#0A84FF"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+            points={polylineStr}
+          />
+        )}
+
+        {/* Waypoint markers along elevation curve */}
+        {plottedWaypoints.map(({ wp, coord }) => (
+          <g key={wp.id}>
+            <circle
+              cx={coord.x}
+              cy={coord.y}
+              r={3}
+              fill={
+                wp.kind === 'base_camp'
+                  ? '#34D399'
+                  : wp.kind === 'high_camp'
+                    ? '#FBBF24'
+                    : wp.kind === 'hut'
+                      ? '#38BDF8'
+                      : '#A78BFA'
+              }
+              stroke="#0B1016"
+              strokeWidth="1"
+            />
+          </g>
+        ))}
 
         {/* Scrub / Lock Cursor */}
         <line
@@ -250,15 +361,15 @@ export function RouteProfileChart({
           y1={padY}
           x2={activePt.x}
           y2={height - padY}
-          stroke={isLocked ? '#0A84FF' : 'rgba(245, 247, 250, 0.45)'}
+          stroke={isLocked ? activeColor : 'rgba(245, 247, 250, 0.45)'}
           strokeWidth={isLocked ? '1.4' : '1'}
           strokeDasharray={isLocked ? undefined : '2 2'}
         />
         <circle
           cx={activePt.x}
           cy={activePt.y}
-          r={isLocked ? 4.2 : 3.5}
-          fill="#0A84FF"
+          r={isLocked ? 4.4 : 3.6}
+          fill={activeColor}
           stroke="#F5F7FA"
           strokeWidth="1.5"
         />

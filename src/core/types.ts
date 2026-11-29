@@ -57,6 +57,18 @@ export interface SectorSample {
   telemetry: TelemetrySnapshot;
 }
 
+export type WaypointKind = 'base_camp' | 'high_camp' | 'hut' | 'col' | 'summit';
+
+export interface MountainWaypoint {
+  id: string;
+  name: string;
+  kind: WaypointKind;
+  badge: string;
+  lat: number;
+  lon: number;
+  elevationM: number;
+}
+
 export interface HikingRoute {
   id: string;
   name: string;
@@ -66,6 +78,7 @@ export interface HikingRoute {
   elevationGainM: number;
   difficulty: string;
   sacScale?: string;
+  osmTags?: Record<string, string>;
 }
 
 export interface RouteProfilePoint {

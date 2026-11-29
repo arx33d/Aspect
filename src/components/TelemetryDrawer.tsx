@@ -8,9 +8,11 @@ import {
   computeExposureIndex,
 } from '../core/severity';
 import { formatSectorTitle } from '../core/terrain';
-import {
+import { analyzeRoute, type TerrainClass } from '../core/trailAnalyzer';
+import type {
   HikingRoute,
   MountainSector,
+  MountainWaypoint,
   RouteProfilePoint,
   SectorSample,
   SelectedMountain,
@@ -42,6 +44,9 @@ interface TelemetryDrawerProps {
   isMobile: boolean;
   isFullScreen?: boolean;
   isOfflineCached?: boolean;
+  waypoints?: readonly MountainWaypoint[];
+  activeWaypointId?: string | null;
+  onSelectWaypoint?: (wp: MountainWaypoint) => void;
   isPeakSaved?: boolean;
   savedRouteIds?: ReadonlySet<string>;
   onToggleSavePeak?: () => void;
@@ -203,6 +208,9 @@ export function TelemetryDrawer({
   isMobile,
   isFullScreen = false,
   isOfflineCached = false,
+  waypoints = [],
+  activeWaypointId = null,
+  onSelectWaypoint,
   isPeakSaved = false,
   savedRouteIds,
   onToggleSavePeak,
@@ -217,8 +225,13 @@ export function TelemetryDrawer({
   onOpenFullForecast,
 }: TelemetryDrawerProps) {
   const [linkCopied, setLinkCopied] = useState(false);
+  const [hoveredBreakdown, setHoveredBreakdown] = useState<TerrainClass | null>(null);
   const activeTerrain = activeRoutePoint?.terrain ?? sectorSample?.terrain ?? null;
   const activeTelemetry = activeRoutePoint?.telemetry ?? sectorSample?.telemetry ?? null;
+  const trailAnalysis =
+    activeRoute && routeProfile.length >= 2
+      ? analyzeRoute(activeRoute, routeProfile, activeTelemetry?.freezingLevelM)
+      : null;
 
   const exposure =
     activeTerrain && activeTelemetry
@@ -1181,6 +1194,139 @@ export function TelemetryDrawer({
                 </div>
               )}
 
+            {/* Stages & Camps Progression Strip (Real OSM Waypoints Only) */}
+            {selectedMountain && waypoints.length > 0 && (
+              <div
+                data-testid="stages-camps-strip"
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 18,
+                  background: 'var(--inset-tile-bg)',
+                  border: '1px solid var(--inset-tile-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#F5F7FA',
+                      letterSpacing: '-0.01em',
+                    }}
+                  >
+                    Stages &amp; Camps
+                  </span>
+                  <span className="tabular-nums" style={{ fontSize: 10, color: '#8A949E' }}>
+                    {waypoints.length} points
+                  </span>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    overflowX: 'auto',
+                    touchAction: 'pan-x',
+                    WebkitOverflowScrolling: 'touch',
+                    paddingBottom: 2,
+                  }}
+                >
+                  {waypoints.map((wp, idx) => {
+                    const isActiveWp = activeWaypointId === wp.id;
+                    const badgeColor =
+                      wp.kind === 'base_camp'
+                        ? '#34D399'
+                        : wp.kind === 'high_camp'
+                          ? '#FBBF24'
+                          : wp.kind === 'hut'
+                            ? '#38BDF8'
+                            : wp.kind === 'col'
+                              ? '#A78BFA'
+                              : '#0A84FF';
+                    return (
+                      <div
+                        key={wp.id}
+                        style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+                      >
+                        <button
+                          type="button"
+                          className="aspect-row-btn"
+                          onClick={() => onSelectWaypoint?.(wp)}
+                          style={{
+                            padding: '7px 10px',
+                            borderRadius: 12,
+                            background: isActiveWp
+                              ? 'rgba(10, 132, 255, 0.16)'
+                              : 'rgba(255, 255, 255, 0.04)',
+                            border: isActiveWp
+                              ? '0.5px solid rgba(10, 132, 255, 0.65)'
+                              : '0.5px solid rgba(255, 255, 255, 0.08)',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 2,
+                            minWidth: 96,
+                            maxWidth: 148,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <span
+                              style={{
+                                fontSize: 8,
+                                fontWeight: 700,
+                                padding: '1px 5px',
+                                borderRadius: 9999,
+                                background: `${badgeColor}24`,
+                                color: badgeColor,
+                                border: `0.5px solid ${badgeColor}66`,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {wp.badge}
+                            </span>
+                            <span
+                              className="tabular-nums"
+                              style={{ fontSize: 10, color: '#CBD5E1', fontWeight: 600 }}
+                            >
+                              {formatElevation(wp.elevationM, units.elev)}
+                            </span>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: '#F5F7FA',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {wp.name}
+                          </span>
+                        </button>
+                        {idx < waypoints.length - 1 && (
+                          <span style={{ fontSize: 10, color: '#5C6570', userSelect: 'none' }}>
+                            →
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Hiking & Ascent Routes ("Ways Up") */}
             {selectedMountain && (
               <div
@@ -1217,14 +1363,195 @@ export function TelemetryDrawer({
                 </div>
 
                 {activeRoute && (
-                  <RouteProfileChart
-                    routeName={activeRoute.name}
-                    points={routeProfile}
-                    isLoading={isLoadingProfile}
-                    units={units}
-                    onScrubPoint={onScrubRoutePoint}
-                    onCloseRoute={() => onSelectRoute(null)}
-                  />
+                  <>
+                    <RouteProfileChart
+                      routeName={activeRoute.name}
+                      points={routeProfile}
+                      segments={trailAnalysis?.segments}
+                      waypoints={waypoints}
+                      activeScrubPoint={activeRoutePoint}
+                      isLoading={isLoadingProfile}
+                      units={units}
+                      onScrubPoint={onScrubRoutePoint}
+                      onCloseRoute={() => onSelectRoute(null)}
+                    />
+
+                    {trailAnalysis && (
+                      <div
+                        data-testid="trail-analysis-card"
+                        className="aspect-fade-in"
+                        style={{
+                          padding: '11px 12px',
+                          borderRadius: 14,
+                          background: 'rgba(255, 255, 255, 0.04)',
+                          border: '0.5px solid rgba(255, 255, 255, 0.1)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 9,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: 9999,
+                              background: `${trailAnalysis.primaryColor}22`,
+                              border: `0.5px solid ${trailAnalysis.primaryColor}66`,
+                              color: trailAnalysis.primaryColor,
+                            }}
+                          >
+                            {trailAnalysis.primaryLabel}
+                          </span>
+                          <span
+                            className="tabular-nums"
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 600,
+                              padding: '3px 8px',
+                              borderRadius: 9999,
+                              background: 'rgba(255, 255, 255, 0.08)',
+                              border: '0.5px solid rgba(255, 255, 255, 0.14)',
+                              color: '#F5F7FA',
+                            }}
+                          >
+                            {trailAnalysis.officialRating}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: 9999,
+                              background:
+                                trailAnalysis.hazardLevel === 'Severe'
+                                  ? 'rgba(239, 68, 68, 0.18)'
+                                  : trailAnalysis.hazardLevel === 'High'
+                                    ? 'rgba(249, 115, 22, 0.18)'
+                                    : trailAnalysis.hazardLevel === 'Moderate'
+                                      ? 'rgba(251, 191, 36, 0.18)'
+                                      : 'rgba(52, 211, 153, 0.18)',
+                              border:
+                                trailAnalysis.hazardLevel === 'Severe'
+                                  ? '0.5px solid rgba(239, 68, 68, 0.5)'
+                                  : trailAnalysis.hazardLevel === 'High'
+                                    ? '0.5px solid rgba(249, 115, 22, 0.5)'
+                                    : trailAnalysis.hazardLevel === 'Moderate'
+                                      ? '0.5px solid rgba(251, 191, 36, 0.5)'
+                                      : '0.5px solid rgba(52, 211, 153, 0.5)',
+                              color:
+                                trailAnalysis.hazardLevel === 'Severe'
+                                  ? '#F87171'
+                                  : trailAnalysis.hazardLevel === 'High'
+                                    ? '#FB923C'
+                                    : trailAnalysis.hazardLevel === 'Moderate'
+                                      ? '#FBBF24'
+                                      : '#34D399',
+                            }}
+                          >
+                            {trailAnalysis.hazardLevel} Danger
+                          </span>
+                        </div>
+
+                        {/* Proportional Horizontal Composition Bar */}
+                        <div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              height: 8,
+                              borderRadius: 9999,
+                              overflow: 'hidden',
+                              gap: 1.5,
+                              background: 'rgba(255, 255, 255, 0.06)',
+                            }}
+                          >
+                            {trailAnalysis.breakdown.map((slice) => (
+                              <button
+                                key={slice.terrainClass}
+                                type="button"
+                                aria-label={`${slice.label}: ${slice.pct}%`}
+                                onMouseEnter={() => setHoveredBreakdown(slice.terrainClass)}
+                                onMouseLeave={() => setHoveredBreakdown(null)}
+                                onClick={() =>
+                                  setHoveredBreakdown((cur) =>
+                                    cur === slice.terrainClass ? null : slice.terrainClass
+                                  )
+                                }
+                                style={{
+                                  flexGrow: slice.pct,
+                                  flexBasis: 0,
+                                  minWidth: 8,
+                                  border: 'none',
+                                  padding: 0,
+                                  cursor: 'pointer',
+                                  background: slice.color,
+                                  opacity:
+                                    hoveredBreakdown && hoveredBreakdown !== slice.terrainClass
+                                      ? 0.45
+                                      : 1,
+                                }}
+                              />
+                            ))}
+                          </div>
+                          <div
+                            className="tabular-nums"
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '4px 10px',
+                              marginTop: 6,
+                              fontSize: 10,
+                              color: '#8A949E',
+                            }}
+                          >
+                            {trailAnalysis.breakdown.map((slice) => (
+                              <span
+                                key={slice.terrainClass}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  color:
+                                    hoveredBreakdown === slice.terrainClass ? '#FFFFFF' : '#8A949E',
+                                  fontWeight: hoveredBreakdown === slice.terrainClass ? 600 : 400,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: 6,
+                                    height: 6,
+                                    borderRadius: 9999,
+                                    background: slice.color,
+                                  }}
+                                />
+                                {slice.pct}% {slice.shortLabel}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Key Hazards & Gear Tags */}
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                          {trailAnalysis.hazards.map((hz) => (
+                            <span
+                              key={hz}
+                              style={{
+                                fontSize: 9,
+                                color: '#CBD5E1',
+                                padding: '2px 7px',
+                                borderRadius: 8,
+                                background: 'rgba(255, 255, 255, 0.05)',
+                                border: '0.5px solid rgba(255, 255, 255, 0.09)',
+                              }}
+                            >
+                              {hz}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {isLoadingRoutes ? (

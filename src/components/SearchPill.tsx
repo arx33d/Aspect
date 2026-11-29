@@ -85,6 +85,8 @@ export function SearchPill({
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const skipNextSearchRef = useRef(false);
 
   const popoverGesture = useSheetGesture({
     axis: 'y',
@@ -132,6 +134,11 @@ export function SearchPill({
   }, []);
 
   useEffect(() => {
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+
     const trimmed = query.trim();
     if (!trimmed) {
       setResults([]);
@@ -164,9 +171,12 @@ export function SearchPill({
   }, [query]);
 
   const handleChoose = (item: SearchResult) => {
+    skipNextSearchRef.current = true;
     onSelectLocation(item);
     setQuery(item.name);
+    setResults([]);
     setIsOpen(false);
+    inputRef.current?.blur();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -322,6 +332,7 @@ export function SearchPill({
               <path d="M10.5 10.5L14 14" stroke="#8A949E" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
             <input
+              ref={inputRef}
               type="text"
               value={query}
               onChange={(e) => {

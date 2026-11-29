@@ -87,6 +87,10 @@ export function buildAspectMapStyle(isMobileGpu = false): StyleSpecification {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
       },
+      'mountain-waypoints': {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      },
       'summit-pins': {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
@@ -336,6 +340,45 @@ export function buildAspectMapStyle(isMobileGpu = false): StyleSpecification {
             'start', '#0A84FF',
             '#FFFFFF',
           ],
+        },
+      },
+      {
+        id: 'waypoint-circle',
+        type: 'circle',
+        source: 'mountain-waypoints',
+        paint: {
+          'circle-radius': ['match', ['get', 'kind'], 'summit', 6.5, 5.5],
+          'circle-color': [
+            'match',
+            ['get', 'kind'],
+            'base_camp', '#34D399',
+            'high_camp', '#FBBF24',
+            'hut', '#38BDF8',
+            'col', '#A78BFA',
+            '#0A84FF',
+          ],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#0B1016',
+        },
+      },
+      {
+        id: 'waypoint-label',
+        type: 'symbol',
+        source: 'mountain-waypoints',
+        minzoom: 10.5,
+        layout: {
+          'text-field': ['concat', ['get', 'badge'], ' · ', ['get', 'name'], '\n', ['get', 'eleLabel']],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 10,
+          'text-anchor': 'bottom',
+          'text-offset': [0, -0.9],
+          'text-allow-overlap': false,
+          'text-padding': 4,
+        },
+        paint: {
+          'text-color': '#F5F7FA',
+          'text-halo-color': 'rgba(11, 16, 22, 0.94)',
+          'text-halo-width': 2,
         },
       },
       {
