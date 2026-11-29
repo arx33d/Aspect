@@ -10,10 +10,10 @@ export interface ParsedUrlState {
 
 const VALID_SECTORS: ReadonlySet<string> = new Set(['SUMMIT', 'N', 'E', 'S', 'W']);
 
-function sanitizeText(raw: string | null | undefined, maxLen: number): string | undefined {
+function sanitizeText(raw: string | null | undefined, maxLen = 100): string | undefined {
   if (!raw) return undefined;
   const cleaned = raw
-    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .replace(/[\u0000-\u001F\u007F<>"'&`]/g, '')
     .trim()
     .slice(0, maxLen);
   return cleaned.length > 0 ? cleaned : undefined;
@@ -23,7 +23,7 @@ function sanitizeRouteId(raw: string | null | undefined): string | undefined {
   if (!raw) return undefined;
   const cleaned = raw
     .replace(/[^a-zA-Z0-9._:-]/g, '')
-    .slice(0, 120);
+    .slice(0, 100);
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
@@ -40,7 +40,7 @@ export function parseUrlState(): ParsedUrlState | null {
     return null;
   }
 
-  const lat = Math.max(-85, Math.min(85, latParsed));
+  const lat = Math.max(-90, Math.min(90, latParsed));
   const lon = Math.max(-180, Math.min(180, lonParsed));
 
   const sectorRaw = params.get('sector')?.trim().toUpperCase();
@@ -50,7 +50,7 @@ export function parseUrlState(): ParsedUrlState | null {
       : undefined;
 
   const routeId = sanitizeRouteId(params.get('route'));
-  const name = sanitizeText(params.get('name'), 120);
+  const name = sanitizeText(params.get('name'), 100);
 
   return { lat, lon, sector, routeId, name };
 }
@@ -64,9 +64,9 @@ export function syncUrlState(params: {
 }): void {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
-  const safeLat = Math.max(-85, Math.min(85, params.lat));
+  const safeLat = Math.max(-90, Math.min(90, params.lat));
   const safeLon = Math.max(-180, Math.min(180, params.lon));
-  const safeName = sanitizeText(params.name, 120) ?? 'Peak';
+  const safeName = sanitizeText(params.name, 100) ?? 'Peak';
   const safeRoute = sanitizeRouteId(params.routeId);
 
   url.searchParams.set('lat', safeLat.toFixed(4));
