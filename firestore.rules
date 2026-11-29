@@ -1,0 +1,100 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidCoord(lat, lon) {
+      return lat is number &&
+        lon is number &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lon >= -180 &&
+        lon <= 180;
+    }
+
+    function isValidSavedPeak(data, peakId) {
+      return data.keys().hasOnly(['id', 'name', 'subtitle', 'lat', 'lon', 'savedAt']) &&
+        data.keys().hasAll(['id', 'name', 'subtitle', 'lat', 'lon', 'savedAt']) &&
+        data.id is string &&
+        data.id == peakId &&
+        data.id.size() > 0 &&
+        data.id.size() <= 80 &&
+        data.name is string &&
+        data.name.size() > 0 &&
+        data.name.size() <= 120 &&
+        data.subtitle is string &&
+        data.subtitle.size() <= 160 &&
+        isValidCoord(data.lat, data.lon) &&
+        data.savedAt is number &&
+        data.savedAt > 0;
+    }
+
+    function isValidSavedRoute(data, routeId) {
+      return data.keys().hasOnly([
+          'id',
+          'peakName',
+          'peakLat',
+          'peakLon',
+          'savedAt',
+          'routeMeta',
+          'coordinatesJson'
+        ]) &&
+        data.keys().hasAll([
+          'id',
+          'peakName',
+          'peakLat',
+          'peakLon',
+          'savedAt',
+          'routeMeta',
+          'coordinatesJson'
+        ]) &&
+        data.id is string &&
+        data.id == routeId &&
+        data.id.size() > 0 &&
+        data.id.size() <= 160 &&
+        data.peakName is string &&
+        data.peakName.size() > 0 &&
+        data.peakName.size() <= 120 &&
+        isValidCoord(data.peakLat, data.peakLon) &&
+        data.savedAt is number &&
+        data.savedAt > 0 &&
+        data.routeMeta is map &&
+        data.routeMeta.name is string &&
+        data.routeMeta.name.size() > 0 &&
+        data.routeMeta.name.size() <= 120 &&
+        data.routeMeta.distanceKm is number &&
+        data.routeMeta.distanceKm >= 0 &&
+        data.routeMeta.distanceKm <= 500 &&
+        data.routeMeta.elevationGainM is number &&
+        data.routeMeta.elevationGainM >= 0 &&
+        data.routeMeta.elevationGainM <= 20000 &&
+        data.coordinatesJson is string &&
+        data.coordinatesJson.size() >= 2 &&
+        data.coordinatesJson.size() <= 250000;
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /savedPeaks/{peakId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidSavedPeak(request.resource.data, peakId);
+        allow delete: if isOwner(userId);
+      }
+
+      match /savedRoutes/{routeId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidSavedRoute(request.resource.data, routeId);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}

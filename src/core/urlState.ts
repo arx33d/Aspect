@@ -10,6 +10,23 @@ export interface ParsedUrlState {
 
 const VALID_SECTORS: ReadonlySet<string> = new Set(['SUMMIT', 'N', 'E', 'S', 'W']);
 
+function sanitizeText(raw: string | null | undefined, maxLen: number): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .trim()
+    .slice(0, maxLen);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function sanitizeRouteId(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .replace(/[^a-zA-Z0-9._:-]/g, '')
+    .slice(0, 120);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export function parseUrlState(): ParsedUrlState | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
@@ -17,27 +34,23 @@ export function parseUrlState(): ParsedUrlState | null {
   const lonRaw = params.get('lon');
   if (!latRaw || !lonRaw) return null;
 
-  const lat = Number(latRaw);
-  const lon = Number(lonRaw);
-  if (
-    !Number.isFinite(lat) ||
-    !Number.isFinite(lon) ||
-    lat < -90 ||
-    lat > 90 ||
-    lon < -180 ||
-    lon > 180
-  ) {
+  const latParsed = Number(latRaw);
+  const lonParsed = Number(lonRaw);
+  if (!Number.isFinite(latParsed) || !Number.isFinite(lonParsed)) {
     return null;
   }
 
-  const sectorRaw = params.get('sector')?.toUpperCase();
+  const lat = Math.max(-85, Math.min(85, latParsed));
+  const lon = Math.max(-180, Math.min(180, lonParsed));
+
+  const sectorRaw = params.get('sector')?.trim().toUpperCase();
   const sector =
     sectorRaw && VALID_SECTORS.has(sectorRaw)
       ? (sectorRaw as MountainSector)
       : undefined;
 
-  const routeId = params.get('route') || undefined;
-  const name = params.get('name') || undefined;
+  const routeId = sanitizeRouteId(params.get('route'));
+  const name = sanitizeText(params.get('name'), 120);
 
   return { lat, lon, sector, routeId, name };
 }
@@ -51,12 +64,17 @@ export function syncUrlState(params: {
 }): void {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
-  url.searchParams.set('lat', params.lat.toFixed(4));
-  url.searchParams.set('lon', params.lon.toFixed(4));
+  const safeLat = Math.max(-85, Math.min(85, params.lat));
+  const safeLon = Math.max(-180, Math.min(180, params.lon));
+  const safeName = sanitizeText(params.name, 120) ?? 'Peak';
+  const safeRoute = sanitizeRouteId(params.routeId);
+
+  url.searchParams.set('lat', safeLat.toFixed(4));
+  url.searchParams.set('lon', safeLon.toFixed(4));
   url.searchParams.set('sector', params.sector);
-  url.searchParams.set('name', params.name);
-  if (params.routeId) {
-    url.searchParams.set('route', params.routeId);
+  url.searchParams.set('name', safeName);
+  if (safeRoute) {
+    url.searchParams.set('route', safeRoute);
   } else {
     url.searchParams.delete('route');
   }

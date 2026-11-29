@@ -329,10 +329,12 @@ export function SearchPill({
             <input
               ref={inputRef}
               type="text"
+              maxLength={120}
               value={query}
               onChange={(e) => {
                 lastSelectedQueryRef.current = '';
-                setQuery(e.target.value);
+                const sanitized = e.target.value.replace(/[\u0000-\u001F\u007F<>]/g, '');
+                setQuery(sanitized);
                 if (!isOpen) setIsOpen(true);
               }}
               onFocus={() => {
