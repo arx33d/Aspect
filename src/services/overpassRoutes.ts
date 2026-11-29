@@ -358,60 +358,18 @@ function lonLatToMercator(lon: number, lat: number): { x: number; y: number } {
   return { x, y };
 }
 
-function extractGeoJsonLines(geojson: unknown): Array<Array<[number, number]>> {
-  if (!geojson || typeof geojson !== 'object') return [];
-  const obj = geojson as {
-    type?: string;
-    coordinates?: unknown;
-    geometry?: unknown;
-    features?: Array<{ geometry?: unknown }>;
-  };
-
-  if (obj.type === 'FeatureCollection' && Array.isArray(obj.features)) {
-    return obj.features.flatMap((f) => extractGeoJsonLines(f.geometry));
-  }
-  if (obj.type === 'Feature' && obj.geometry) {
-    return extractGeoJsonLines(obj.geometry);
-  }
-  if (obj.type === 'LineString' && Array.isArray(obj.coordinates)) {
-    const line = (obj.coordinates as number[][]).map(
-      (c) => [c[0], c[1]] as [number, number]
-    );
-    return line.length >= 2 ? [line] : [];
-  }
-  if (obj.type === 'MultiLineString' && Array.isArray(obj.coordinates)) {
-    return (obj.coordinates as number[][][])
-      .map((seg) => seg.map((c) => [c[0], c[1]] as [number, number]))
-      .filter((seg) => seg.length >= 2);
-  }
-  return [];
-}
-
 async function fetchRelationGeometryCoords(
-  base: string,
+  _base: string,
   relationId: number,
   signal?: AbortSignal
 ): Promise<Array<[number, number]>> {
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), 7000);
+  const timer = setTimeout(() => timeout.abort(), 12000);
   const onAbort = () => timeout.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    // 1. Try Waymarked Trails GeoJSON endpoint
-    const wmRes = await fetch(
-      `${base}/details/relation/${relationId}/geometry/geojson`,
-      { signal: timeout.signal }
-    ).catch(() => null);
-
-    if (wmRes && wmRes.ok) {
-      const json = await wmRes.json();
-      const lines = extractGeoJsonLines(json);
-      const stitched = stitchSegments(lines);
-      if (stitched.length >= 2) return stitched;
-    }
-
-    // 2. Fallback to OSM 0.6 Relation Full JSON (CORS-enabled)
+    // Fetch full relation ways + nodes directly from OSM 0.6 API (CORS-enabled)
     const osmRes = await fetch(
       `https://api.openstreetmap.org/api/0.6/relation/${relationId}/full.json`,
       { signal: timeout.signal }
@@ -424,7 +382,7 @@ async function fetchRelationGeometryCoords(
       let relationEl: OverpassElement | undefined;
 
       for (const el of osmJson.elements ?? []) {
-        if (el.type === 'node' && typeof lonLatValid(el) === 'boolean' && lonLatValid(el)) {
+        if (el.type === 'node' && lonLatValid(el)) {
           nodeMap.set(el.id, [el.lon!, el.lat!]);
         } else if (el.type === 'way' && el.nodes) {
           const pts: Array<[number, number]> = [];
@@ -519,7 +477,13 @@ async function fetchWaymarkedRoutesNearPeak(
       seenIds.add(item.id);
       return true;
     })
-    .slice(0, 6);
+    .sort((a, b) => {
+      // Prefer local/regional routes and alpine/ski routes over continental INT trails
+      const score = (x: typeof a) =>
+        (x.kind === 'alpine' ? 0 : 1) + (x.group === 'INT' ? 3 : x.group === 'NAT' ? 2 : 0);
+      return score(a) - score(b);
+    })
+    .slice(0, 8);
 
   if (candidates.length === 0) return [];
 
@@ -528,13 +492,13 @@ async function fetchWaymarkedRoutesNearPeak(
       const rawCoords = await fetchRelationGeometryCoords(item.base, item.id, signal);
       if (rawCoords.length < 2) return null;
 
-      const clipped = clipCoordsNearSummit(rawCoords, summitLon, summitLat, 14);
+      const clipped = clipCoordsNearSummit(rawCoords, summitLon, summitLat, 16);
       const coords = orientTrailheadToSummit(clipped, summitLon, summitLat);
       const distanceKm = computePathLengthKm(coords);
       if (distanceKm < 0.4) return null;
 
       const minDistKm = minDistanceToSummitKm(coords, summitLon, summitLat);
-      if (minDistKm > 8.5) return null;
+      if (minDistKm > 12) return null;
 
       return {
         id: `wm-${item.id}`,
