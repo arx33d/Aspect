@@ -41,6 +41,10 @@ interface TelemetryDrawerProps {
   isCollapsed: boolean;
   isMobile: boolean;
   isFullScreen?: boolean;
+  isPeakSaved?: boolean;
+  savedRouteIds?: ReadonlySet<string>;
+  onToggleSavePeak?: () => void;
+  onToggleSaveRoute?: (route: HikingRoute) => void;
   onToggleCollapse: () => void;
   onToggleFullScreen?: () => void;
   onMobileDetentChange?: (detent: 'peek' | 'half' | 'full') => void;
@@ -196,6 +200,10 @@ export function TelemetryDrawer({
   isCollapsed,
   isMobile,
   isFullScreen = false,
+  isPeakSaved = false,
+  savedRouteIds,
+  onToggleSavePeak,
+  onToggleSaveRoute,
   onToggleCollapse,
   onToggleFullScreen,
   onMobileDetentChange,
@@ -621,6 +629,42 @@ export function TelemetryDrawer({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {selectedMountain && onToggleSavePeak && (
+                <button
+                  type="button"
+                  data-testid="save-peak-btn"
+                  className="aspect-glass-btn"
+                  onClick={onToggleSavePeak}
+                  aria-label={isPeakSaved ? 'Remove saved peak' : 'Save peak'}
+                  title={isPeakSaved ? 'Saved to Peaks' : 'Save peak'}
+                  style={{
+                    width: 26,
+                    height: 26,
+                    padding: 0,
+                    borderRadius: 9999,
+                    background: isPeakSaved ? 'var(--accent-blue-dim)' : 'rgba(255, 255, 255, 0.08)',
+                    border: isPeakSaved
+                      ? '0.5px solid rgba(10, 132, 255, 0.55)'
+                      : '0.5px solid rgba(255, 255, 255, 0.10)',
+                    color: isPeakSaved ? '#0A84FF' : '#8E8E93',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 2.75C4 2.33579 4.33579 2 4.75 2H11.25C11.6642 2 12 2.33579 12 2.75V13.75L8 11.1L4 13.75V2.75Z"
+                      fill={isPeakSaved ? 'currentColor' : 'none'}
+                      stroke="currentColor"
+                      strokeWidth="1.35"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              )}
               {!isMobile && onToggleFullScreen && (
                 <button
                   type="button"
@@ -1118,14 +1162,23 @@ export function TelemetryDrawer({
                         </div>
                         {group.map((route) => {
                           const isSelected = activeRoute?.id === route.id;
+                          const isSaved = savedRouteIds?.has(route.id) ?? false;
                           return (
-                            <button
+                            <div
                               key={route.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'stretch',
+                                gap: 6,
+                              }}
+                            >
+                            <button
                               type="button"
                               className="aspect-row-btn"
                               onClick={() => onSelectRoute(isSelected ? null : route)}
                               style={{
-                                width: '100%',
+                                flex: 1,
+                                minWidth: 0,
                                 textAlign: 'left',
                                 padding: '8px 10px',
                                 borderRadius: 12,
@@ -1180,6 +1233,43 @@ export function TelemetryDrawer({
                                 {formatElevation(route.elevationGainM, units.elev)}
                               </div>
                             </button>
+                            {onToggleSaveRoute && (
+                              <button
+                                type="button"
+                                className="aspect-glass-btn"
+                                onClick={() => onToggleSaveRoute(route)}
+                                aria-label={isSaved ? 'Remove saved route' : 'Save route'}
+                                title={isSaved ? 'Saved route' : 'Save route'}
+                                style={{
+                                  width: 34,
+                                  borderRadius: 12,
+                                  background: isSaved
+                                    ? 'var(--accent-blue-dim)'
+                                    : 'rgba(255, 255, 255, 0.04)',
+                                  border: isSaved
+                                    ? '0.5px solid rgba(10, 132, 255, 0.55)'
+                                    : '0.5px solid rgba(255, 255, 255, 0.08)',
+                                  color: isSaved ? '#0A84FF' : '#8A949E',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                  padding: 0,
+                                }}
+                              >
+                                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                  <path
+                                    d="M4 2.75C4 2.33579 4.33579 2 4.75 2H11.25C11.6642 2 12 2.33579 12 2.75V13.75L8 11.1L4 13.75V2.75Z"
+                                    fill={isSaved ? 'currentColor' : 'none'}
+                                    stroke="currentColor"
+                                    strokeWidth="1.35"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              </button>
+                            )}
+                            </div>
                           );
                         })}
                       </div>

@@ -25,6 +25,17 @@ import {
   sampleRouteProfile,
   snapToNearestPeak,
 } from './services/overpassRoutes';
+import {
+  getPeakSaveId,
+  getRouteSaveId,
+  loadSavedItems,
+  removePeakItem,
+  removeRouteItem,
+  savePeakItem,
+  saveRouteItem,
+  type SavedPeak,
+  type SavedRoute,
+} from './services/cloudSaves';
 
 const INITIAL_PEAK = {
   name: 'Mont Blanc',
@@ -95,10 +106,18 @@ export function App() {
   const [closeSettingsSeq, setCloseSettingsSeq] = useState(0);
   const [user, setUser] = useState<User | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [savedPeaks, setSavedPeaks] = useState<SavedPeak[]>([]);
+  const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const [cloudSynced, setCloudSynced] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
+      loadSavedItems(nextUser?.uid ?? null).then(({ peaks, routes, cloudSynced: synced }) => {
+        setSavedPeaks(peaks);
+        setSavedRoutes(routes);
+        setCloudSynced(synced);
+      });
     });
     return unsubscribe;
   }, []);
@@ -534,6 +553,48 @@ export function App() {
         isCollapsed={isDrawerCollapsed}
         isMobile={isMobile}
         isFullScreen={isTelemetryFullScreen}
+        isPeakSaved={
+          selectedMountain
+            ? savedPeaks.some((p) => p.id === getPeakSaveId(selectedMountain.lat, selectedMountain.lon))
+            : false
+        }
+        savedRouteIds={
+          new Set(
+            selectedMountain
+              ? routes
+                  .filter((r) =>
+                    savedRoutes.some(
+                      (sr) => sr.id === getRouteSaveId(selectedMountain.lat, selectedMountain.lon, r.id)
+                    )
+                  )
+                  .map((r) => r.id)
+              : []
+          )
+        }
+        onToggleSavePeak={async () => {
+          if (!selectedMountain) return;
+          const uid = user?.uid ?? null;
+          const id = getPeakSaveId(selectedMountain.lat, selectedMountain.lon);
+          if (savedPeaks.some((p) => p.id === id)) {
+            setSavedPeaks((prev) => prev.filter((p) => p.id !== id));
+            await removePeakItem(uid, id);
+          } else {
+            const saved = await savePeakItem(uid, selectedMountain);
+            setSavedPeaks((prev) => [saved, ...prev.filter((p) => p.id !== id)]);
+          }
+        }}
+        onToggleSaveRoute={async (route) => {
+          if (!selectedMountain) return;
+          const uid = user?.uid ?? null;
+          const id = getRouteSaveId(selectedMountain.lat, selectedMountain.lon, route.id);
+          if (savedRoutes.some((r) => r.id === id)) {
+            setSavedRoutes((prev) => prev.filter((r) => r.id !== id));
+            await removeRouteItem(uid, id);
+          } else {
+            const saved = await saveRouteItem(uid, selectedMountain, route);
+            setSavedRoutes((prev) => [saved, ...prev.filter((r) => r.id !== id)]);
+          }
+        }}
         onToggleCollapse={() => {
           setCloseSettingsSeq((s) => s + 1);
           setIsDrawerCollapsed((c) => {
@@ -578,6 +639,34 @@ export function App() {
       <AuthModal
         isOpen={isAuthOpen}
         user={user}
+        cloudSynced={cloudSynced}
+        savedPeaks={savedPeaks}
+        savedRoutes={savedRoutes}
+        units={units}
+        onSelectSavedPeak={(peak) => {
+          activateMountain(peak.name, peak.subtitle, peak.lat, peak.lon, true, true);
+        }}
+        onRemoveSavedPeak={async (id) => {
+          setSavedPeaks((prev) => prev.filter((p) => p.id !== id));
+          await removePeakItem(user?.uid ?? null, id);
+        }}
+        onSelectSavedRoute={(saved) => {
+          activateMountain(saved.peakName, 'Saved Route', saved.peakLat, saved.peakLon, true, true);
+          handleSelectRoute(saved.route);
+        }}
+        onRemoveSavedRoute={async (id) => {
+          setSavedRoutes((prev) => prev.filter((r) => r.id !== id));
+          await removeRouteItem(user?.uid ?? null, id);
+        }}
+        onToggleTempUnit={() =>
+          setUnits((u) => ({ ...u, temp: u.temp === 'C' ? 'F' : 'C' }))
+        }
+        onToggleElevUnit={() =>
+          setUnits((u) => ({ ...u, elev: u.elev === 'm' ? 'ft' : 'm' }))
+        }
+        onToggleWindUnit={() =>
+          setUnits((u) => ({ ...u, wind: u.wind === 'kmh' ? 'mph' : 'kmh' }))
+        }
         onClose={() => setIsAuthOpen(false)}
       />
     </main>
