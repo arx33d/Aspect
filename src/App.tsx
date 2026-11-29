@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import type { User } from 'firebase/auth';
+import { AuthModal } from './components/AuthModal';
 import { SearchPill } from './components/SearchPill';
 import { TelemetryDrawer } from './components/TelemetryDrawer';
 import { WeatherStationModal } from './components/WeatherStationModal';
+import { auth } from './firebase';
 import { reverseGeocodeLocation } from './core/geocoding';
 import { getSectorBearing, offsetLatLon } from './core/terrain';
 import {
@@ -89,6 +93,15 @@ export function App() {
   const [isLoadingForecast, setIsLoadingForecast] = useState(false);
   const [forecastError, setForecastError] = useState<string | null>(null);
   const [closeSettingsSeq, setCloseSettingsSeq] = useState(0);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+    });
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 768px)');
@@ -488,6 +501,7 @@ export function App() {
         hideSearchOnMobile={isMobile && !isDrawerCollapsed}
         hideAllChrome={hideFloatingChrome}
         closeSettingsSeq={closeSettingsSeq}
+        user={user}
         onSelectLocation={handleSelectLocation}
         onToggleTempUnit={() =>
           setUnits((u) => ({ ...u, temp: u.temp === 'C' ? 'F' : 'C' }))
@@ -499,6 +513,10 @@ export function App() {
           setUnits((u) => ({ ...u, wind: u.wind === 'kmh' ? 'mph' : 'kmh' }))
         }
         onGlobalView={handleGlobalView}
+        onOpenAuth={() => {
+          setCloseSettingsSeq((s) => s + 1);
+          setIsAuthOpen(true);
+        }}
       />
 
       <TelemetryDrawer
@@ -556,6 +574,12 @@ export function App() {
           onClose={() => setIsWeatherOpen(false)}
         />
       )}
+
+      <AuthModal
+        isOpen={isAuthOpen}
+        user={user}
+        onClose={() => setIsAuthOpen(false)}
+      />
     </main>
   );
 }

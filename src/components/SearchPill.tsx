@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { useSheetGesture } from '../hooks/useSheetGesture';
 import { searchLocations } from '../core/geocoding';
 import { SearchResult, UnitPrefs } from '../core/types';
@@ -13,11 +14,13 @@ interface SearchPillProps {
   hideSearchOnMobile: boolean;
   hideAllChrome?: boolean;
   closeSettingsSeq?: number;
+  user: User | null;
   onSelectLocation: (result: SearchResult) => void;
   onToggleTempUnit: () => void;
   onToggleElevUnit: () => void;
   onToggleWindUnit: () => void;
   onGlobalView: () => void;
+  onOpenAuth: () => void;
 }
 
 function SegmentedSwitch({
@@ -61,11 +64,13 @@ export function SearchPill({
   hideSearchOnMobile,
   hideAllChrome = false,
   closeSettingsSeq = 0,
+  user,
   onSelectLocation,
   onToggleTempUnit,
   onToggleElevUnit,
   onToggleWindUnit,
   onGlobalView,
+  onOpenAuth,
 }: SearchPillProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -458,14 +463,23 @@ export function SearchPill({
         )}
       </div>
 
-      {/* Right: Compact 38x38 Circular Settings Button + Liquid Glass Popover */}
+      {/* Right: Compact 38x38 Circular Settings Button + Liquid Glass Popover & Profile Button */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          marginLeft: 'auto',
+          flexShrink: 0,
+          pointerEvents: hideAllChrome ? 'none' : 'auto',
+        }}
+      >
       <div
         ref={settingsRef}
         style={{
           position: 'relative',
           pointerEvents: hideAllChrome ? 'none' : 'auto',
           flexShrink: 0,
-          marginLeft: 'auto',
         }}
       >
         <button
@@ -689,6 +703,71 @@ export function SearchPill({
             </>
           )}
         </div>
+      </div>
+
+      <button
+        type="button"
+        data-testid="hud-auth-btn"
+        className="liquid-glass aspect-glass-btn"
+        onClick={() => {
+          setIsSettingsOpen(false);
+          setIsOpen(false);
+          onOpenAuth();
+        }}
+        aria-label={user ? 'Account settings' : 'Sign in with Google'}
+        title={user ? user.displayName || user.email || 'Account' : 'Sign In'}
+        style={{
+          width: 38,
+          height: 38,
+          borderRadius: 9999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: user ? '#0A84FF' : '#FFFFFF',
+          borderColor: user ? 'rgba(10, 132, 255, 0.55)' : undefined,
+          cursor: 'pointer',
+          padding: 0,
+          overflow: 'hidden',
+          flexShrink: 0,
+          pointerEvents: hideAllChrome ? 'none' : 'auto',
+        }}
+      >
+        {user?.photoURL ? (
+          <img
+            src={user.photoURL}
+            alt={user.displayName ?? 'Profile'}
+            referrerPolicy="no-referrer"
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              borderRadius: 9999,
+              display: 'block',
+            }}
+          />
+        ) : user ? (
+          <span
+            style={{
+              fontFamily: 'var(--font-display)',
+              fontSize: 13,
+              fontWeight: 700,
+              color: '#FFFFFF',
+            }}
+          >
+            {(user.displayName || user.email || 'A').charAt(0).toUpperCase()}
+          </span>
+        ) : (
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="5.5" r="2.75" stroke="currentColor" strokeWidth="1.35" />
+            <path
+              d="M3.25 13.25C3.75 10.95 5.65 9.75 8 9.75C10.35 9.75 12.25 10.95 12.75 13.25"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+            />
+          </svg>
+        )}
+      </button>
       </div>
     </div>
   );
